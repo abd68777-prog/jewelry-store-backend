@@ -5,8 +5,11 @@ namespace App\Http\Resources\Admin;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderNote;
+use App\Models\OrderReturn;
+use App\Models\OrderReturnItem;
 use App\Models\OrderStatusLog;
 use App\Models\Payment;
+use App\Models\Refund;
 use App\Services\Payments\StripeGateway;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -19,7 +22,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 class OrderResource extends JsonResource
 {
-    public const RELATIONS = ['market', 'user', 'items.product.primaryImage', 'payments', 'statusLogs.user', 'notes.user'];
+    public const RELATIONS = ['market', 'user', 'items.product.primaryImage', 'payments', 'statusLogs.user', 'notes.user', 'returns.items', 'returns.user', 'refunds.user'];
 
     /**
      * Transform the resource into an array.
@@ -28,6 +31,8 @@ class OrderResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $returnable = $this->returnableQuantities();
+
         return [
             'number' => $this->number,
             'market' => $this->market->code,
@@ -68,6 +73,7 @@ class OrderResource extends JsonResource
                 'size' => $item->options['size'] ?? null,
                 'image' => $item->product->primaryImage?->urls(),
                 'quantity' => $item->quantity,
+                'returned_quantity' => $item->quantity - $returnable[$item->id],
                 'price_type' => $item->price_type,
                 'unit_price' => $item->unit_price,
                 'line_total' => $item->line_total,
@@ -83,6 +89,29 @@ class OrderResource extends JsonResource
                 'receipt_status' => $payment->receiptStatus(),
                 'paid_at' => $payment->paid_at,
                 'created_at' => $payment->created_at,
+            ])->values(),
+            'refunded' => $this->refundedAmount(),
+            'refundable' => $this->refundableAmount(),
+            'refunds' => $this->refunds->map(fn (Refund $refund): array => [
+                'id' => $refund->id,
+                'amount' => $refund->amount,
+                'status' => $refund->status,
+                'reason' => $refund->reason,
+                'stripe_refund_id' => $refund->stripe_refund_id,
+                'user' => $refund->user?->only(['id', 'name']),
+                'created_at' => $refund->created_at,
+            ])->values(),
+            'returns' => $this->returns->map(fn (OrderReturn $return): array => [
+                'id' => $return->id,
+                'reason' => $return->reason,
+                'items' => $return->items->map(fn (OrderReturnItem $item): array => [
+                    'order_item_id' => $item->order_item_id,
+                    'quantity' => $item->quantity,
+                    'restocked' => $item->restocked,
+                ])->values(),
+                'suggested_refund' => $return->suggestedRefund(),
+                'user' => $return->user?->only(['id', 'name']),
+                'created_at' => $return->created_at,
             ])->values(),
             'tracking' => [
                 'carrier' => $this->tracking_carrier,

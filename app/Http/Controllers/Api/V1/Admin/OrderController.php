@@ -10,11 +10,15 @@ use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\Admin\ChangeOrderStatusRequest;
 use App\Http\Requests\Api\V1\Admin\StoreOrderNoteRequest;
+use App\Http\Requests\Api\V1\Admin\StoreRefundRequest;
+use App\Http\Requests\Api\V1\Admin\StoreReturnRequest;
 use App\Http\Requests\Api\V1\Admin\UpdateTrackingRequest;
 use App\Http\Resources\Admin\OrderResource;
 use App\Http\Resources\Admin\OrderSummaryResource;
 use App\Models\Order;
+use App\Services\Orders\OrderReturns;
 use App\Services\Orders\OrderStateMachine;
+use App\Services\Payments\RefundRecorder;
 use App\Services\Payments\StripeCheckout;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -24,7 +28,7 @@ use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
 
 /**
- * Orders in the dashboard: list, details, status, tracking and internal notes (FR-ORD-01..06).
+ * Orders in the dashboard: list, details, status, tracking, notes, returns and refunds (FR-ORD-01..07, FR-PAY-10).
  */
 class OrderController extends Controller
 {
@@ -98,6 +102,23 @@ class OrderController extends Controller
         $order->notes()->create(['body' => $request->validated('body'), 'user_id' => $request->user()->id]);
 
         return $this->resource($order)->response()->setStatusCode(Response::HTTP_CREATED);
+    }
+
+    public function storeReturn(StoreReturnRequest $request, Order $order, OrderReturns $returns): JsonResponse
+    {
+        $returns->record($order, $request->lines(), $request->validated('reason'), $request->user());
+
+        return $this->resource($order->refresh())->response()->setStatusCode(Response::HTTP_CREATED);
+    }
+
+    /**
+     * Record a Sham Cash refund that was already transferred. Stripe refunds arrive by webhook.
+     */
+    public function storeRefund(StoreRefundRequest $request, Order $order, RefundRecorder $refunds): JsonResponse
+    {
+        $refunds->recordManual($order, (int) $request->validated('amount'), $request->validated('reason'), $request->user());
+
+        return $this->resource($order->refresh())->response()->setStatusCode(Response::HTTP_CREATED);
     }
 
     /**

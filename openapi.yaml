@@ -42,7 +42,8 @@ info:
     | 403 order | `email_not_verified` |
     | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
-    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` (adds `status`) |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` and `order_not_returnable` (add `status`), `refund_in_stripe` |
+    | 422 orders | `invalid_return_quantity` (adds `order_item_id` and `remaining`), `refund_exceeds_payment` (adds `refundable`) |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
     | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
     | 400 (headers) | `invalid_market`, `invalid_region` |
@@ -1919,6 +1920,112 @@ paths:
           $ref: '#/components/responses/Error'
       summary: 'Add an internal note'
       description: 'Staff permission: `orders.update-status`.'
+      security:
+        -
+          clerk: []
+  '/v1/admin/orders/{order}/refunds':
+    post:
+      operationId: v1.admin.orders.refunds.store
+      summary: 'Record a Sham Cash refund'
+      tags:
+        - 'Admin: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: order
+          in: path
+          required: true
+          description: 'The order number'
+          schema:
+            type:
+              - string
+              - 'null'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreRefundRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminOrderResource'
+                required:
+                  - data
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        default:
+          $ref: '#/components/responses/Error'
+      description: |-
+        The money must already be transferred. Stripe payments are refunded in the Stripe dashboard (409 `refund_in_stripe`) and recorded by its webhook.
+
+        Staff permission: `orders.update-status`.
+      security:
+        -
+          clerk: []
+  '/v1/admin/orders/{order}/returns':
+    post:
+      operationId: v1.admin.orders.returns.store
+      tags:
+        - 'Admin: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: order
+          in: path
+          required: true
+          description: 'The order number'
+          schema:
+            type:
+              - string
+              - 'null'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreReturnRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminOrderResource'
+                required:
+                  - data
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'Record returned pieces'
+      description: |-
+        For delivered orders. `restock` decides per line whether the pieces are sold again; repeat a line to split it. The order becomes `returned` once every piece is back. The return does not refund money: `suggested_refund` is what the pieces cost after their share of the discount, without shipping.
+
+        Staff permission: `orders.update-status`.
       security:
         -
           clerk: []
@@ -5617,7 +5724,7 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       summary: 'Receive Stripe payment events'
-      description: 'Called by Stripe only, signed with `Stripe-Signature`. Handles `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`.'
+      description: 'Called by Stripe only, signed with `Stripe-Signature`. Handles `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`, and `refund.created`, `refund.updated` and `refund.failed`.'
       security: []
       parameters:
         -
@@ -6222,11 +6329,14 @@ components:
               - size
               - image
               - quantity
+              - returned_quantity
               - price_type
               - unit_price
               - line_total
             properties:
               id:
+                type: integer
+              returned_quantity:
                 type: integer
               product_id:
                 type: integer
@@ -6307,6 +6417,114 @@ components:
                   - string
                   - 'null'
                 format: date-time
+              created_at:
+                type: string
+                format: date-time
+        refunded:
+          type: integer
+          description: 'Money that reached the customer again'
+        refundable:
+          type: integer
+          description: 'What can still be refunded'
+        refunds:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - amount
+              - status
+              - reason
+              - stripe_refund_id
+              - user
+              - created_at
+            properties:
+              id:
+                type: integer
+              amount:
+                type: integer
+              status:
+                type: string
+                enum:
+                  - pending
+                  - succeeded
+                  - failed
+              reason:
+                type:
+                  - string
+                  - 'null'
+              stripe_refund_id:
+                type:
+                  - string
+                  - 'null'
+              user:
+                description: 'Null for the system and Stripe'
+                anyOf:
+                  -
+                    type: object
+                    required:
+                      - id
+                      - name
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                  -
+                    type: 'null'
+              created_at:
+                type: string
+                format: date-time
+        returns:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - reason
+              - items
+              - suggested_refund
+              - user
+              - created_at
+            properties:
+              id:
+                type: integer
+              reason:
+                type:
+                  - string
+                  - 'null'
+              items:
+                type: array
+                items:
+                  type: object
+                  required:
+                    - order_item_id
+                    - quantity
+                    - restocked
+                  properties:
+                    order_item_id:
+                      type: integer
+                    quantity:
+                      type: integer
+                    restocked:
+                      type: boolean
+              suggested_refund:
+                type: integer
+              user:
+                description: 'Null for the system and Stripe'
+                anyOf:
+                  -
+                    type: object
+                    required:
+                      - id
+                      - name
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                  -
+                    type: 'null'
               created_at:
                 type: string
                 format: date-time
@@ -6432,6 +6650,10 @@ components:
         - coupon_code
         - items
         - payments
+        - refunded
+        - refundable
+        - refunds
+        - returns
         - tracking
         - status_history
         - notes
@@ -9147,6 +9369,48 @@ components:
             - 'null'
       required:
         - images
+    StoreRefundRequest:
+      type: object
+      description: "Money already sent back through Sham Cash, in the minor unit of the order's currency (FR-PAY-10, BR-23)."
+      properties:
+        amount:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          maxLength: 500
+      required:
+        - amount
+        - reason
+    StoreReturnRequest:
+      type: object
+      description: 'Returned pieces of a delivered order; restock says whether they are sold again (FR-ORD-07).'
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+        items:
+          type: array
+          items:
+            type: object
+            properties:
+              order_item_id:
+                type: integer
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 10000
+              restock:
+                type: boolean
+            required:
+              - order_item_id
+              - quantity
+              - restock
+          minItems: 1
+          maxItems: 200
+      required:
+        - reason
+        - items
     StoreStaffRequest:
       type: object
       properties:

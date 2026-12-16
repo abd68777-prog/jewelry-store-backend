@@ -41,7 +41,8 @@ info:
     | 403 order | `email_not_verified` |
     | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
-    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` (adds `status`) |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` and `order_not_returnable` (add `status`), `refund_in_stripe` |
+    | 422 orders | `invalid_return_quantity` (adds `order_item_id` and `remaining`), `refund_exceeds_payment` (adds `refundable`) |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
     | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
     | 400 (headers) | `invalid_market`, `invalid_region` |
@@ -99,7 +100,7 @@ operations:
     description: >-
       Called by Stripe only, signed with `Stripe-Signature`. Handles `checkout.session.completed`,
       `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and
-      `checkout.session.expired`.
+      `checkout.session.expired`, and `refund.created`, `refund.updated` and `refund.failed`.
     responses:
       '204': { description: Accepted }
       '400': { description: 'Invalid signature (`invalid_signature`)', schema: { $ref: '#/components/schemas/ApiError' } }
@@ -334,6 +335,17 @@ operations:
       stock; it does not refund the money. 409 `payment_processing` when the customer paid at the same moment.
   v1.admin.orders.tracking.update: { summary: Correct the tracking details of a shipped order }
   v1.admin.orders.notes.store: { summary: Add an internal note }
+  v1.admin.orders.returns.store:
+    summary: Record returned pieces
+    description: >-
+      For delivered orders. `restock` decides per line whether the pieces are sold again; repeat a line to split it.
+      The order becomes `returned` once every piece is back. The return does not refund money: `suggested_refund` is
+      what the pieces cost after their share of the discount, without shipping.
+  v1.admin.orders.refunds.store:
+    summary: Record a Sham Cash refund
+    description: >-
+      The money must already be transferred. Stripe payments are refunded in the Stripe dashboard (409
+      `refund_in_stripe`) and recorded by its webhook.
   v1.admin.receipts.index: { summary: 'Sham Cash receipts waiting for review, oldest first' }
   v1.admin.receipts.show: { summary: One receipt with its order }
   v1.admin.receipts.file:
@@ -824,9 +836,10 @@ properties:
       type: array
       items:
         type: object
-        required: [id, product_id, sku, name_ar, name_en, metal, size, image, quantity, price_type, unit_price, line_total]
+        required: [id, product_id, sku, name_ar, name_en, metal, size, image, quantity, returned_quantity, price_type, unit_price, line_total]
         properties:
           id: { type: integer }
+          returned_quantity: { type: integer }
           product_id: { type: integer }
           sku: { type: string }
           name_ar: { type: string }
@@ -868,6 +881,41 @@ properties:
             anyOf:
               - { type: object, required: [id, name], properties: { id: { type: integer }, name: { type: string } } }
               - { type: 'null' }
+          created_at: { type: string, format: date-time }
+    refunded: { type: integer, description: Money that reached the customer again }
+    refundable: { type: integer, description: What can still be refunded }
+    refunds:
+      type: array
+      items:
+        type: object
+        required: [id, amount, status, reason, stripe_refund_id, user, created_at]
+        properties:
+          id: { type: integer }
+          amount: { type: integer }
+          status: { type: string, enum: [pending, succeeded, failed] }
+          reason: { type: [string, 'null'] }
+          stripe_refund_id: { type: [string, 'null'] }
+          user: *orderActor
+          created_at: { type: string, format: date-time }
+    returns:
+      type: array
+      items:
+        type: object
+        required: [id, reason, items, suggested_refund, user, created_at]
+        properties:
+          id: { type: integer }
+          reason: { type: [string, 'null'] }
+          items:
+            type: array
+            items:
+              type: object
+              required: [order_item_id, quantity, restocked]
+              properties:
+                order_item_id: { type: integer }
+                quantity: { type: integer }
+                restocked: { type: boolean }
+          suggested_refund: { type: integer }
+          user: *orderActor
           created_at: { type: string, format: date-time }
     notes:
       type: array

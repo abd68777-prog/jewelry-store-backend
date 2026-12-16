@@ -111,6 +111,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
                 Route::patch('/{order:number}/status', [Admin\OrderController::class, 'updateStatus'])->name('status.update');
                 Route::patch('/{order:number}/tracking', [Admin\OrderController::class, 'updateTracking'])->name('tracking.update');
                 Route::post('/{order:number}/notes', [Admin\OrderController::class, 'storeNote'])->name('notes.store');
+                Route::post('/{order:number}/returns', [Admin\OrderController::class, 'storeReturn'])->name('returns.store');
+                Route::post('/{order:number}/refunds', [Admin\OrderController::class, 'storeRefund'])->name('refunds.store');
             });
         });
 

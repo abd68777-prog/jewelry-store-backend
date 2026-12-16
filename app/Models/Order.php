@@ -6,6 +6,7 @@ use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Enums\ReceiptStatus;
+use App\Enums\RefundStatus;
 use App\Enums\StockState;
 use Database\Factories\OrderFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -154,7 +155,7 @@ class Order extends Model
      */
     public function returns(): HasMany
     {
-        return $this->hasMany(OrderReturn::class)->orderBy('id');
+        return $this->hasMany(OrderReturn::class)->orderBy('id')->chaperone();
     }
 
     /**
@@ -199,6 +200,31 @@ class Order extends Model
     public function canAskForNewReceipt(): bool
     {
         return $this->payments->every(fn (Payment $payment): bool => $payment->receiptStatus() !== ReceiptStatus::Rejected);
+    }
+
+    /**
+     * Money that reached the customer again.
+     */
+    public function refundedAmount(): int
+    {
+        return (int) $this->refunds->where('status', RefundStatus::Succeeded)->sum('amount');
+    }
+
+    public function refundableAmount(): int
+    {
+        return max(0, (int) $this->payments->where('status', PaymentStatus::Paid)->sum('amount') - $this->refundedAmount());
+    }
+
+    /**
+     * Pieces the customer still has, per order line.
+     *
+     * @return array<int, int>
+     */
+    public function returnableQuantities(): array
+    {
+        $returned = $this->returns->flatMap->items->groupBy('order_item_id')->map->sum('quantity');
+
+        return $this->items->mapWithKeys(fn (OrderItem $item): array => [$item->id => $item->quantity - (int) ($returned[$item->id] ?? 0)])->all();
     }
 
     /**

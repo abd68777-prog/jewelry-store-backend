@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\RefundStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -24,6 +25,7 @@ class Refund extends Model
     {
         return [
             'amount' => 'integer',
+            'status' => RefundStatus::class,
         ];
     }
 
