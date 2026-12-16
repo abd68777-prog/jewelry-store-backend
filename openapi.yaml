@@ -42,7 +42,7 @@ info:
     | 403 order | `email_not_verified` |
     | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
-    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` and `order_not_returnable` (add `status`), `refund_in_stripe` |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` and `order_not_returnable` (add `status`), `refund_in_stripe`, `order_not_cancellable` and `no_cancellation_request` (add `status`) |
     | 422 orders | `invalid_return_quantity` (adds `order_item_id` and `remaining`), `refund_exceeds_payment` (adds `refundable`) |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
     | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
@@ -1701,6 +1701,11 @@ paths:
           schema:
             $ref: '#/components/schemas/PaymentMethod'
         -
+          name: awaiting_cancellation
+          in: query
+          schema:
+            type: boolean
+        -
           name: from
           in: query
           schema:
@@ -1723,7 +1728,7 @@ paths:
                   data:
                     type: array
                     items:
-                      $ref: '#/components/schemas/OrderSummaryResource'
+                      $ref: '#/components/schemas/AdminOrderSummaryResource'
                   links:
                     type: object
                     properties:
@@ -1825,7 +1830,7 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       description: |-
-        `q` searches the order number, the customer name and the phone.
+        `q` searches the order number, the customer name and the phone. `awaiting_cancellation=1` lists the orders whose customers asked to cancel.
 
         Staff permission: `orders.view`.
       security:
@@ -1870,6 +1875,59 @@ paths:
           $ref: '#/components/responses/Error'
       summary: 'One order with its payments, history and notes'
       description: 'Staff permission: `orders.view`.'
+      security:
+        -
+          clerk: []
+  '/v1/admin/orders/{order}/cancellation/decline':
+    post:
+      operationId: v1.admin.orders.cancellation.decline
+      summary: "Decline the customer's cancellation request"
+      tags:
+        - 'Admin: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: order
+          in: path
+          required: true
+          description: 'The order number'
+          schema:
+            type:
+              - string
+              - 'null'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeclineCancellationRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminOrderResource'
+                required:
+                  - data
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        default:
+          $ref: '#/components/responses/Error'
+      description: |-
+        The customer sees `reason`. To approve the request, change the status to `cancelled`. While a request is pending the order cannot move to `processing`.
+
+        Staff permission: `orders.update-status`.
       security:
         -
           clerk: []
@@ -4939,6 +4997,130 @@ paths:
           $ref: '#/components/parameters/Market'
         -
           $ref: '#/components/parameters/Region'
+  /v1/store/orders:
+    get:
+      operationId: v1.store.orders.index
+      tags:
+        - 'Store: Order'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderSummaryResource'
+                  links:
+                    type: object
+                    properties:
+                      first:
+                        type:
+                          - string
+                          - 'null'
+                      last:
+                        type:
+                          - string
+                          - 'null'
+                      prev:
+                        type:
+                          - string
+                          - 'null'
+                      next:
+                        type:
+                          - string
+                          - 'null'
+                    required:
+                      - first
+                      - last
+                      - prev
+                      - next
+                  meta:
+                    type: object
+                    properties:
+                      current_page:
+                        type: integer
+                        minimum: 1
+                      from:
+                        type:
+                          - integer
+                          - 'null'
+                        minimum: 1
+                      last_page:
+                        type: integer
+                        minimum: 1
+                      links:
+                        type: array
+                        description: 'Generated paginator links.'
+                        items:
+                          type: object
+                          properties:
+                            url:
+                              type:
+                                - string
+                                - 'null'
+                            label:
+                              type: string
+                            active:
+                              type: boolean
+                            page:
+                              type:
+                                - integer
+                                - 'null'
+                          required:
+                            - url
+                            - label
+                            - active
+                      path:
+                        type:
+                          - string
+                          - 'null'
+                        description: 'Base path for paginator generated URLs.'
+                      per_page:
+                        type: integer
+                        description: 'Number of items shown per page.'
+                        minimum: 0
+                      to:
+                        type:
+                          - integer
+                          - 'null'
+                        description: 'Number of the last item in the slice.'
+                        minimum: 1
+                      total:
+                        type: integer
+                        description: 'Total number of items being paginated.'
+                        minimum: 0
+                    required:
+                      - current_page
+                      - from
+                      - last_page
+                      - links
+                      - path
+                      - per_page
+                      - to
+                      - total
+                required:
+                  - data
+                  - links
+                  - meta
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: "The customer's orders, newest first"
+      security:
+        -
+          clerk: []
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          $ref: '#/components/parameters/Market'
+        -
+          $ref: '#/components/parameters/Region'
   '/v1/store/orders/{number}':
     get:
       operationId: v1.store.orders.show
@@ -4971,7 +5153,62 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       summary: 'One order of the customer'
-      description: '`sham_cash` holds the transfer instructions while a receipt can be uploaded. When `is_available` is false a piece was sold meanwhile: warn the customer before they transfer.'
+      description: 'After returning from Stripe, ask every few seconds until `status` leaves `pending_payment`. `sham_cash` holds the transfer instructions while a receipt can be uploaded. When `is_available` is false a piece was sold meanwhile: warn the customer before they transfer.'
+      security:
+        -
+          clerk: []
+  '/v1/store/orders/{number}/cancel':
+    post:
+      operationId: v1.store.orders.cancel
+      summary: 'Cancel an order or ask for it'
+      tags:
+        - 'Store: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          $ref: '#/components/parameters/Market'
+        -
+          $ref: '#/components/parameters/Region'
+        -
+          name: number
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelOrderRequest'
+      responses:
+        '200':
+          description: 'Cancelled, or the request was received'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '409':
+          description: 'Too late to cancel (`order_not_cancellable`, `invalid_transition`) or the payment just succeeded (`payment_processing`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        '503':
+          description: 'Stripe does not answer (`payment_unavailable`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/Error'
+      description: 'Available while `can_cancel` is true. An unpaid order is cancelled at once. A confirmed order gets a cancellation request the store approves or declines, shown in `cancellation`; it can be asked for once.'
       security:
         -
           clerk: []
@@ -6190,6 +6427,8 @@ components:
           description: 'What staff can change the status to now'
           items:
             $ref: '#/components/schemas/OrderStatus'
+        cancellation:
+          $ref: '#/components/schemas/OrderCancellation'
         payment_status:
           $ref: '#/components/schemas/PaymentStatus'
         payment_method:
@@ -6640,6 +6879,7 @@ components:
         - market
         - status
         - allowed_statuses
+        - cancellation
         - payment_status
         - payment_method
         - customer
@@ -6659,6 +6899,62 @@ components:
         - notes
         - expires_at
         - confirmed_at
+        - created_at
+    AdminOrderSummaryResource:
+      type: object
+      properties:
+        number:
+          type:
+            - string
+            - 'null'
+        market:
+          $ref: '#/components/schemas/MarketCode'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        awaiting_cancellation:
+          type: boolean
+        payment_status:
+          $ref: '#/components/schemas/PaymentStatus'
+        payment_method:
+          $ref: '#/components/schemas/PaymentMethod'
+        customer_name:
+          type: string
+        customer_phone:
+          type: string
+        item_count:
+          type: integer
+        total:
+          type: integer
+        currency:
+          type: object
+          properties:
+            code:
+              type: string
+            decimals:
+              type: integer
+          required:
+            - code
+            - decimals
+        total_usd_cents:
+          type: integer
+        created_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+      required:
+        - number
+        - market
+        - status
+        - awaiting_cancellation
+        - payment_status
+        - payment_method
+        - customer_name
+        - customer_phone
+        - item_count
+        - total
+        - currency
+        - total_usd_cents
         - created_at
     AdminRegionResource:
       type: object
@@ -6770,6 +7066,14 @@ components:
       required:
         - action
         - product_ids
+    CancelOrderRequest:
+      type: object
+      properties:
+        reason:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
     CartLine:
       type: object
       required:
@@ -7257,6 +7561,15 @@ components:
       enum:
         - retail
         - trader
+    DeclineCancellationRequest:
+      type: object
+      description: 'The customer sees the reason.'
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+      required:
+        - reason
     GenerateVariantsRequest:
       type: object
       description: 'Metal and size values whose missing combinations should be generated (FR-CAT-05..07).'
@@ -7507,6 +7820,36 @@ components:
         - color_hex
         - sort_order
         - is_active
+    OrderCancellation:
+      description: "The customer's request to cancel a confirmed order"
+      anyOf:
+        -
+          type: object
+          required:
+            - status
+            - reason
+            - decline_reason
+            - requested_at
+          properties:
+            status:
+              type: string
+              enum:
+                - pending
+                - approved
+                - declined
+            reason:
+              type:
+                - string
+                - 'null'
+            decline_reason:
+              type:
+                - string
+                - 'null'
+            requested_at:
+              type: string
+              format: date-time
+        -
+          type: 'null'
     OrderOption:
       anyOf:
         -
@@ -7531,14 +7874,20 @@ components:
         - number
         - market
         - status
+        - status_reason
+        - status_history
+        - can_cancel
+        - cancellation
         - payment_status
         - payment_method
         - currency
         - summary
         - total_usd_cents
+        - refunded
         - coupon_code
         - items
         - address
+        - tracking
         - payment_url
         - sham_cash
         - receipt
@@ -7562,6 +7911,28 @@ components:
             - rejected
             - cancelled
             - returned
+        status_reason:
+          type:
+            - string
+            - 'null'
+          description: 'Why the order was cancelled or rejected'
+        status_history:
+          type: array
+          items:
+            type: object
+            required:
+              - status
+              - created_at
+            properties:
+              status:
+                $ref: '#/components/schemas/OrderStatus'
+              created_at:
+                type: string
+                format: date-time
+        can_cancel:
+          type: boolean
+        cancellation:
+          $ref: '#/components/schemas/OrderCancellation'
         payment_status:
           type: string
           enum:
@@ -7601,6 +7972,9 @@ components:
         total_usd_cents:
           type: integer
           description: 'The same total in US dollar cents'
+        refunded:
+          type: integer
+          description: 'Money sent back to the customer'
         coupon_code:
           type:
             - string
@@ -7617,6 +7991,7 @@ components:
               - size
               - image
               - quantity
+              - returned_quantity
               - price_type
               - unit_price
               - line_total
@@ -7638,6 +8013,8 @@ components:
                   -
                     type: 'null'
               quantity:
+                type: integer
+              returned_quantity:
                 type: integer
               price_type:
                 type: string
@@ -7695,6 +8072,25 @@ components:
                 - string
                 - 'null'
             notes:
+              type:
+                - string
+                - 'null'
+        tracking:
+          type: object
+          required:
+            - carrier
+            - number
+            - url
+          properties:
+            carrier:
+              type:
+                - string
+                - 'null'
+            number:
+              type:
+                - string
+                - 'null'
+            url:
               type:
                 - string
                 - 'null'
@@ -7810,12 +8206,6 @@ components:
           $ref: '#/components/schemas/OrderStatus'
         payment_status:
           $ref: '#/components/schemas/PaymentStatus'
-        payment_method:
-          $ref: '#/components/schemas/PaymentMethod'
-        customer_name:
-          type: string
-        customer_phone:
-          type: string
         item_count:
           type: integer
         total:
@@ -7830,8 +8220,6 @@ components:
           required:
             - code
             - decimals
-        total_usd_cents:
-          type: integer
         created_at:
           type:
             - string
@@ -7842,13 +8230,9 @@ components:
         - market
         - status
         - payment_status
-        - payment_method
-        - customer_name
-        - customer_phone
         - item_count
         - total
         - currency
-        - total_usd_cents
         - created_at
     PaymentMethod:
       type: string

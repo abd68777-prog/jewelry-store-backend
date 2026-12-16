@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources\Admin;
 
+use App\Enums\CancellationStatus;
 use App\Models\Order;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -24,6 +25,7 @@ class OrderSummaryResource extends JsonResource
             'number' => $this->number,
             'market' => $this->market->code,
             'status' => $this->status,
+            'awaiting_cancellation' => $this->cancellationStatus() === CancellationStatus::Pending,
             'payment_status' => $this->payment_status,
             'payment_method' => $this->payment_method,
             'customer_name' => $this->customer_name,

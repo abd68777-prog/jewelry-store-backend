@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\CancellationStatus;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
@@ -9,6 +10,8 @@ use App\Enums\ReceiptStatus;
 use App\Enums\RefundStatus;
 use App\Enums\StockState;
 use Database\Factories\OrderFactory;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -60,6 +63,8 @@ class Order extends Model
             'expires_at' => 'datetime',
             'receipt_reminder_sent_at' => 'datetime',
             'confirmed_at' => 'datetime',
+            'cancellation_requested_at' => 'datetime',
+            'cancellation_declined_at' => 'datetime',
         ];
     }
 
@@ -160,7 +165,8 @@ class Order extends Model
 
     /**
      * The statuses this order may move to. Only Stripe orders are confirmed straight from "pending payment", and
-     * only Sham Cash orders wait for a receipt review (BR-12, BR-13).
+     * only Sham Cash orders wait for a receipt review (BR-12, BR-13). Preparing waits until a cancellation request is
+     * decided.
      *
      * @return list<OrderStatus>
      */
@@ -170,7 +176,11 @@ class Order extends Model
 
         return array_values(array_filter(
             $this->status->allowedTransitions(),
-            fn (OrderStatus $next): bool => $this->status !== OrderStatus::PendingPayment || $next !== $excluded,
+            fn (OrderStatus $next): bool => match ($this->status) {
+                OrderStatus::PendingPayment => $next !== $excluded,
+                OrderStatus::Confirmed => $next !== OrderStatus::Processing || $this->cancellationStatus() !== CancellationStatus::Pending,
+                default => true,
+            },
         ));
     }
 
@@ -182,6 +192,51 @@ class Order extends Model
     public function manualTransitions(): array
     {
         return array_values(array_filter($this->allowedTransitions(), fn (OrderStatus $next): bool => in_array($next, self::MANUAL_STATUSES, true)));
+    }
+
+    /**
+     * Orders whose cancellation request waits for a decision.
+     *
+     * @param  Builder<Order>  $query
+     */
+    #[Scope]
+    protected function awaitingCancellation(Builder $query): void
+    {
+        $query->where('status', OrderStatus::Confirmed)->whereNotNull('cancellation_requested_at')->whereNull('cancellation_declined_at');
+    }
+
+    public function cancellationStatus(): ?CancellationStatus
+    {
+        return match (true) {
+            $this->cancellation_requested_at === null => null,
+            $this->cancellation_declined_at !== null => CancellationStatus::Declined,
+            $this->status === OrderStatus::Cancelled => CancellationStatus::Approved,
+            default => CancellationStatus::Pending,
+        };
+    }
+
+    /**
+     * The customer's cancellation request as the API shows it.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function cancellation(): ?array
+    {
+        return $this->cancellationStatus() === null ? null : [
+            'status' => $this->cancellationStatus(),
+            'reason' => $this->cancellation_reason,
+            'decline_reason' => $this->cancellation_decline_reason,
+            'requested_at' => $this->cancellation_requested_at,
+        ];
+    }
+
+    /**
+     * Unpaid orders are cancelled at once. A confirmed order can be requested once (OrderCancellations).
+     */
+    public function canBeCancelledByCustomer(): bool
+    {
+        return $this->status === OrderStatus::PendingPayment
+            || ($this->status === OrderStatus::Confirmed && $this->cancellationStatus() === null);
     }
 
     /**

@@ -41,7 +41,7 @@ info:
     | 403 order | `email_not_verified` |
     | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
-    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` and `order_not_returnable` (add `status`), `refund_in_stripe` |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` and `order_not_returnable` (add `status`), `refund_in_stripe`, `order_not_cancellable` and `no_cancellation_request` (add `status`) |
     | 422 orders | `invalid_return_quantity` (adds `order_item_id` and `remaining`), `refund_exceeds_payment` (adds `refundable`) |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
     | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
@@ -179,9 +179,24 @@ operations:
       '404': { $ref: '#/components/responses/ModelNotFoundException' }
       '409': { description: 'The cart, stock or total changed', schema: { $ref: '#/components/schemas/ApiError' } }
       '422': { $ref: '#/components/responses/ValidationException' }
+  v1.store.orders.index:
+    summary: The customer's orders, newest first
+  v1.store.orders.cancel:
+    summary: Cancel an order or ask for it
+    description: >-
+      Available while `can_cancel` is true. An unpaid order is cancelled at once. A confirmed order gets a
+      cancellation request the store approves or declines, shown in `cancellation`; it can be asked for once.
+    responses:
+      '200': { description: 'Cancelled, or the request was received', schema: { $ref: '#/components/schemas/OrderResponse' } }
+      '401': { $ref: '#/components/responses/AuthenticationException' }
+      '404': { $ref: '#/components/responses/ModelNotFoundException' }
+      '409': { description: 'Too late to cancel (`order_not_cancellable`, `invalid_transition`) or the payment just succeeded (`payment_processing`)', schema: { $ref: '#/components/schemas/ApiError' } }
+      '422': { $ref: '#/components/responses/ValidationException' }
+      '503': { description: 'Stripe does not answer (`payment_unavailable`)', schema: { $ref: '#/components/schemas/ApiError' } }
   v1.store.orders.show:
     summary: One order of the customer
     description: >-
+      After returning from Stripe, ask every few seconds until `status` leaves `pending_payment`.
       `sham_cash` holds the transfer instructions while a receipt can be uploaded. When `is_available` is false a
       piece was sold meanwhile: warn the customer before they transfer.
     responses:
@@ -325,7 +340,9 @@ operations:
   v1.admin.inventory.export: { summary: Download the stock report (xlsx or csv) }
   v1.admin.orders.index:
     summary: List orders, newest first
-    description: '`q` searches the order number, the customer name and the phone.'
+    description: >-
+      `q` searches the order number, the customer name and the phone. `awaiting_cancellation=1` lists the orders
+      whose customers asked to cancel.
   v1.admin.orders.show: { summary: 'One order with its payments, history and notes' }
   v1.admin.orders.status.update:
     summary: Change an order's status
@@ -333,6 +350,11 @@ operations:
       Only to one of `allowed_statuses` (409 `invalid_transition` otherwise). Orders are confirmed by a payment or a
       receipt review, never here. Cancelling needs `reason`, which the customer sees, and returns the pieces to
       stock; it does not refund the money. 409 `payment_processing` when the customer paid at the same moment.
+  v1.admin.orders.cancellation.decline:
+    summary: Decline the customer's cancellation request
+    description: >-
+      The customer sees `reason`. To approve the request, change the status to `cancelled`. While a request is
+      pending the order cannot move to `processing`.
   v1.admin.orders.tracking.update: { summary: Correct the tracking details of a shipped order }
   v1.admin.orders.notes.store: { summary: Add an internal note }
   v1.admin.orders.returns.store:
@@ -676,14 +698,36 @@ schemas:
           name_ar: { type: string }
           name_en: { type: string }
       - { type: 'null' }
+  OrderCancellation:
+    description: The customer's request to cancel a confirmed order
+    anyOf:
+      - type: object
+        required: [status, reason, decline_reason, requested_at]
+        properties:
+          status: { type: string, enum: [pending, approved, declined] }
+          reason: { type: [string, 'null'] }
+          decline_reason: { type: [string, 'null'] }
+          requested_at: { type: string, format: date-time }
+      - { type: 'null' }
   OrderResource:
     type: object
     description: Amounts are integers in the minor unit of `currency`
-    required: [number, market, status, payment_status, payment_method, currency, summary, total_usd_cents, coupon_code, items, address, payment_url, sham_cash, receipt, expires_at, created_at]
+    required: [number, market, status, status_reason, status_history, can_cancel, cancellation, payment_status, payment_method, currency, summary, total_usd_cents, refunded, coupon_code, items, address, tracking, payment_url, sham_cash, receipt, expires_at, created_at]
     properties:
       number: { type: string, example: GCC-10234 }
       market: { $ref: '#/components/schemas/MarketCode' }
       status: { type: string, enum: [pending_payment, pending_receipt_review, confirmed, processing, shipped, delivered, rejected, cancelled, returned] }
+      status_reason: { type: [string, 'null'], description: Why the order was cancelled or rejected }
+      status_history:
+        type: array
+        items:
+          type: object
+          required: [status, created_at]
+          properties:
+            status: { $ref: '#/components/schemas/OrderStatus' }
+            created_at: { type: string, format: date-time }
+      can_cancel: { type: boolean }
+      cancellation: { $ref: '#/components/schemas/OrderCancellation' }
       payment_status: { type: string, enum: [unpaid, paid, failed, refunded, partially_refunded] }
       payment_method: { $ref: '#/components/schemas/PaymentMethod' }
       currency:
@@ -701,12 +745,13 @@ schemas:
           shipping: { type: integer }
           total: { type: integer }
       total_usd_cents: { type: integer, description: The same total in US dollar cents }
+      refunded: { type: integer, description: Money sent back to the customer }
       coupon_code: { type: [string, 'null'] }
       items:
         type: array
         items:
           type: object
-          required: [sku, name_ar, name_en, metal, size, image, quantity, price_type, unit_price, line_total]
+          required: [sku, name_ar, name_en, metal, size, image, quantity, returned_quantity, price_type, unit_price, line_total]
           properties:
             sku: { type: string }
             name_ar: { type: string }
@@ -715,6 +760,7 @@ schemas:
             size: { $ref: '#/components/schemas/OrderOption' }
             image: { anyOf: [{ $ref: '#/components/schemas/ImageUrls' }, { type: 'null' }] }
             quantity: { type: integer }
+            returned_quantity: { type: integer }
             price_type: { type: string, enum: [retail, wholesale] }
             unit_price: { type: integer }
             line_total: { type: integer }
@@ -737,6 +783,13 @@ schemas:
           building: { type: [string, 'null'] }
           address_details: { type: [string, 'null'] }
           notes: { type: [string, 'null'] }
+      tracking:
+        type: object
+        required: [carrier, number, url]
+        properties:
+          carrier: { type: [string, 'null'] }
+          number: { type: [string, 'null'] }
+          url: { type: [string, 'null'] }
       payment_url: { type: [string, 'null'], description: Stripe page of an unpaid GCC order }
       sham_cash:
         description: How to transfer the money; null when no receipt can be uploaded
@@ -830,6 +883,7 @@ properties:
           reserved: { type: integer }
           available: { type: integer }
   AdminOrderResource:
+    cancellation: { $ref: '#/components/schemas/OrderCancellation' }
     allowed_statuses: { type: array, description: What staff can change the status to now, items: { $ref: '#/components/schemas/OrderStatus' } }
     address: *orderAddress
     items:

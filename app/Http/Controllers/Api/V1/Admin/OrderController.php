@@ -9,6 +9,7 @@ use App\Enums\PaymentStatus;
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\Admin\ChangeOrderStatusRequest;
+use App\Http\Requests\Api\V1\Admin\DeclineCancellationRequest;
 use App\Http\Requests\Api\V1\Admin\StoreOrderNoteRequest;
 use App\Http\Requests\Api\V1\Admin\StoreRefundRequest;
 use App\Http\Requests\Api\V1\Admin\StoreReturnRequest;
@@ -16,6 +17,7 @@ use App\Http\Requests\Api\V1\Admin\UpdateTrackingRequest;
 use App\Http\Resources\Admin\OrderResource;
 use App\Http\Resources\Admin\OrderSummaryResource;
 use App\Models\Order;
+use App\Services\Orders\OrderCancellations;
 use App\Services\Orders\OrderReturns;
 use App\Services\Orders\OrderStateMachine;
 use App\Services\Payments\RefundRecorder;
@@ -45,6 +47,7 @@ class OrderController extends Controller
             'status' => ['sometimes', Rule::enum(OrderStatus::class)],
             'payment_status' => ['sometimes', Rule::enum(PaymentStatus::class)],
             'payment_method' => ['sometimes', Rule::enum(PaymentMethod::class)],
+            'awaiting_cancellation' => ['sometimes', 'boolean'],
             'from' => ['sometimes', 'date'],
             'to' => ['sometimes', 'date', 'after_or_equal:from'],
         ]);
@@ -57,6 +60,7 @@ class OrderController extends Controller
             ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('status', $status))
             ->when($filters['payment_status'] ?? null, fn (Builder $query, string $status) => $query->where('payment_status', $status))
             ->when($filters['payment_method'] ?? null, fn (Builder $query, string $method) => $query->where('payment_method', $method))
+            ->when($request->boolean('awaiting_cancellation'), fn (Builder $query) => $query->awaitingCancellation())
             ->when($filters['from'] ?? null, fn (Builder $query, string $from) => $query->where('created_at', '>=', now()->parse($from)->startOfDay()))
             ->when($filters['to'] ?? null, fn (Builder $query, string $to) => $query->where('created_at', '<=', now()->parse($to)->endOfDay()))
             ->latest('id')
@@ -81,6 +85,16 @@ class OrderController extends Controller
             : $stateMachine->transition($order, $next, $request->user(), $reason, $next === OrderStatus::Shipped ? $request->tracking() : []);
 
         return $this->resource($order);
+    }
+
+    /**
+     * Keep the order although the customer asked to cancel it. Approving is a change to "cancelled".
+     */
+    public function declineCancellation(DeclineCancellationRequest $request, Order $order, OrderCancellations $cancellations): OrderResource
+    {
+        $cancellations->decline($order, $request->user(), $request->validated('reason'));
+
+        return $this->resource($order->refresh());
     }
 
     /**

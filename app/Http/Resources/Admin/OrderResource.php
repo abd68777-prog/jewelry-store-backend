@@ -38,6 +38,7 @@ class OrderResource extends JsonResource
             'market' => $this->market->code,
             'status' => $this->status,
             'allowed_statuses' => $this->manualTransitions(),
+            'cancellation' => $this->cancellation(),
             'payment_status' => $this->payment_status,
             'payment_method' => $this->payment_method,
             'customer' => [

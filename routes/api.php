@@ -53,7 +53,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::patch('/me', [ProfileController::class, 'update'])->name('me.update');
 
             Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
+            Route::get('/orders', [OrderController::class, 'index'])->name('orders.index');
             Route::get('/orders/{number}', [OrderController::class, 'show'])->name('orders.show');
+            Route::post('/orders/{number}/cancel', [OrderController::class, 'cancel'])->name('orders.cancel');
             Route::get('/orders/{number}/receipt', [OrderController::class, 'receipt'])->name('orders.receipt.show');
             Route::post('/orders/{number}/receipt', [OrderController::class, 'uploadReceipt'])->name('orders.receipt.store')->middleware('throttle:uploads');
 
@@ -109,6 +111,7 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('/{order:number}', [Admin\OrderController::class, 'show'])->name('show')->can('orders.view');
             Route::middleware('can:orders.update-status')->group(function () {
                 Route::patch('/{order:number}/status', [Admin\OrderController::class, 'updateStatus'])->name('status.update');
+                Route::post('/{order:number}/cancellation/decline', [Admin\OrderController::class, 'declineCancellation'])->name('cancellation.decline');
                 Route::patch('/{order:number}/tracking', [Admin\OrderController::class, 'updateTracking'])->name('tracking.update');
                 Route::post('/{order:number}/notes', [Admin\OrderController::class, 'storeNote'])->name('notes.store');
                 Route::post('/{order:number}/returns', [Admin\OrderController::class, 'storeReturn'])->name('returns.store');
