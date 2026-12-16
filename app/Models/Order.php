@@ -1,0 +1,170 @@
+<?php
+
+namespace App\Models;
+
+use App\Enums\OrderStatus;
+use App\Enums\PaymentMethod;
+use App\Enums\PaymentStatus;
+use App\Enums\StockState;
+use Database\Factories\OrderFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * A customer's order in one market (SRS §9.1). Its status only changes through OrderStateMachine.
+ */
+class Order extends Model
+{
+    /** @use HasFactory<OrderFactory> */
+    use HasFactory;
+
+    /** The first order is number 10001, so numbers look like GCC-10234 (BR-17). */
+    private const NUMBER_OFFSET = 10000;
+
+    /**
+     * @var list<string>
+     */
+    protected $guarded = ['id'];
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'status' => OrderStatus::class,
+            'payment_status' => PaymentStatus::class,
+            'payment_method' => PaymentMethod::class,
+            'stock_state' => StockState::class,
+            'currency_decimals' => 'integer',
+            'subtotal' => 'integer',
+            'discount' => 'integer',
+            'shipping' => 'integer',
+            'total' => 'integer',
+            'subtotal_usd_cents' => 'integer',
+            'discount_usd_cents' => 'integer',
+            'shipping_usd_cents' => 'integer',
+            'total_usd_cents' => 'integer',
+            'shipping_address' => 'array',
+            'expires_at' => 'datetime',
+            'confirmed_at' => 'datetime',
+        ];
+    }
+
+    protected static function booted(): void
+    {
+        static::created(function (Order $order): void {
+            $order->updateQuietly(['number' => $order->market->code->value.'-'.(self::NUMBER_OFFSET + $order->id)]);
+        });
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class)->withTrashed();
+    }
+
+    /**
+     * @return BelongsTo<Market, $this>
+     */
+    public function market(): BelongsTo
+    {
+        return $this->belongsTo(Market::class);
+    }
+
+    /**
+     * @return BelongsTo<Region, $this>
+     */
+    public function region(): BelongsTo
+    {
+        return $this->belongsTo(Region::class);
+    }
+
+    /**
+     * @return BelongsTo<Coupon, $this>
+     */
+    public function coupon(): BelongsTo
+    {
+        return $this->belongsTo(Coupon::class);
+    }
+
+    /**
+     * @return HasMany<OrderItem, $this>
+     */
+    public function items(): HasMany
+    {
+        return $this->hasMany(OrderItem::class)->orderBy('id');
+    }
+
+    /**
+     * @return HasMany<Payment, $this>
+     */
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class)->orderBy('id');
+    }
+
+    /**
+     * @return HasMany<Refund, $this>
+     */
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(Refund::class)->orderBy('id');
+    }
+
+    /**
+     * @return HasMany<OrderStatusLog, $this>
+     */
+    public function statusLogs(): HasMany
+    {
+        return $this->hasMany(OrderStatusLog::class)->orderBy('id');
+    }
+
+    /**
+     * @return HasMany<OrderNote, $this>
+     */
+    public function notes(): HasMany
+    {
+        return $this->hasMany(OrderNote::class)->orderBy('id');
+    }
+
+    /**
+     * @return HasMany<OrderReturn, $this>
+     */
+    public function returns(): HasMany
+    {
+        return $this->hasMany(OrderReturn::class)->orderBy('id');
+    }
+
+    /**
+     * The statuses this order may move to. Only Stripe orders are confirmed straight from "pending payment", and
+     * only Sham Cash orders wait for a receipt review (BR-12, BR-13).
+     *
+     * @return list<OrderStatus>
+     */
+    public function allowedTransitions(): array
+    {
+        $excluded = $this->payment_method === PaymentMethod::Stripe ? OrderStatus::PendingReceiptReview : OrderStatus::Confirmed;
+
+        return array_values(array_filter(
+            $this->status->allowedTransitions(),
+            fn (OrderStatus $next): bool => $this->status !== OrderStatus::PendingPayment || $next !== $excluded,
+        ));
+    }
+
+    /**
+     * Ordered quantity per variant, as StockService expects it.
+     *
+     * @return array<int, int>
+     */
+    public function stockLines(): array
+    {
+        return $this->items->groupBy('product_variant_id')->map(fn ($items): int => (int) $items->sum('quantity'))->all();
+    }
+}

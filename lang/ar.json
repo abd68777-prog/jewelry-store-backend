@@ -81,5 +81,6 @@
     "Scheduled tasks are not running.": "المهام المجدولة لا تعمل.",
     "Database migrations have not been run.": "توجد تحديثات لقاعدة البيانات لم تُنفّذ.",
     "The sign-in service (Clerk) cannot be reached.": "تعذّر الوصول إلى خدمة تسجيل الدخول (Clerk).",
-    "The server is low on memory.": "ذاكرة الخادم منخفضة."
+    "The server is low on memory.": "ذاكرة الخادم منخفضة.",
+    "The order cannot move to this status. Refresh the page to see its current status.": "لا يمكن نقل الطلب إلى هذه الحالة. حدّث الصفحة لرؤية حالته الحالية."
 }

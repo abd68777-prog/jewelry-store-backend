@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Market;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\StockLevel;
@@ -91,12 +92,13 @@ class InventoryAdminTest extends TestCase
         $this->actingAsStaff(['inventory' => 'view']);
         $ring = $this->variantWithStock($this->gcc, 5);
         $this->variantWithStock($this->syria, 2);
-        app(StockService::class)->sell([$ring->id => 1], $this->gcc, orderId: 42);
+        $orderId = Order::factory()->for($this->gcc)->create()->id;
+        app(StockService::class)->sell([$ring->id => 1], $this->gcc, $orderId);
 
         $this->getJson(route('v1.admin.inventory.movements', ['market' => 'GCC']))->assertJsonCount(2, 'data');
         $this->getJson(route('v1.admin.inventory.movements', ['type' => 'sale']))
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.order_id', 42)
+            ->assertJsonPath('data.0.order_id', $orderId)
             ->assertJsonPath('data.0.quantity', -1)
             ->assertJsonPath('data.0.variant.sku', $ring->sku);
         $this->getJson(route('v1.admin.inventory.movements', ['product_id' => $ring->product_id]))->assertJsonCount(2, 'data');

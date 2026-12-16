@@ -7,6 +7,7 @@ use App\Models\Category;
 use App\Models\Coupon;
 use App\Models\CouponRedemption;
 use App\Models\Market;
+use App\Models\Order;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -81,14 +82,15 @@ class CouponAdminTest extends TestCase
     {
         $this->actingAsAdmin();
         $coupon = Coupon::factory()->create();
-        CouponRedemption::create(['coupon_id' => $coupon->id, 'order_id' => 501, 'discount_cents' => 1200]);
-        CouponRedemption::create(['coupon_id' => $coupon->id, 'order_id' => 502, 'discount_cents' => 800]);
-        CouponRedemption::create(['coupon_id' => $coupon->id, 'order_id' => 503, 'discount_cents' => 999, 'released_at' => now()]);
+        [$first, $second, $released] = Order::factory()->count(3)->for(Market::factory())->create()->modelKeys();
+        CouponRedemption::create(['coupon_id' => $coupon->id, 'order_id' => $first, 'discount_cents' => 1200]);
+        CouponRedemption::create(['coupon_id' => $coupon->id, 'order_id' => $second, 'discount_cents' => 800]);
+        CouponRedemption::create(['coupon_id' => $coupon->id, 'order_id' => $released, 'discount_cents' => 999, 'released_at' => now()]);
 
         $this->getJson(route('v1.admin.coupons.show', $coupon))
             ->assertOk()
             ->assertJsonPath('data.total_discount_cents', 2000)
-            ->assertJsonPath('data.order_ids', [502, 501]);
+            ->assertJsonPath('data.order_ids', [$second, $first]);
 
         $this->deleteJson(route('v1.admin.coupons.destroy', $coupon))
             ->assertConflict()

@@ -7,6 +7,7 @@ use App\Events\LowStockReached;
 use App\Exceptions\ApiException;
 use App\Exceptions\InsufficientStockException;
 use App\Models\Market;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\StockLevel;
@@ -44,18 +45,19 @@ class StockServiceTest extends TestCase
     {
         $variant = $this->variantWithStock($this->syria, 5);
 
-        $this->stock->reserve([$variant->id => 2], $this->syria, orderId: 7);
+        $orderId = Order::factory()->shamCash()->for($this->syria)->create()->id;
+        $this->stock->reserve([$variant->id => 2], $this->syria, $orderId);
         $this->assertLevel($variant, $this->syria, quantity: 5, reserved: 2);
         $this->assertSame([$variant->id => 3], $this->stock->available([$variant->id], $this->syria));
 
-        $this->stock->commitReservation([$variant->id => 2], $this->syria, orderId: 7);
+        $this->stock->commitReservation([$variant->id => 2], $this->syria, $orderId);
         $this->assertLevel($variant, $this->syria, quantity: 3, reserved: 0);
 
         $this->assertSame(
             [[MovementType::Inbound, 5, 5, 0], [MovementType::Reservation, 2, 5, 2], [MovementType::Sale, -2, 3, 0]],
             StockMovement::orderBy('id')->get()->map(fn (StockMovement $movement) => [$movement->type, $movement->quantity, $movement->quantity_after, $movement->reserved_after])->all(),
         );
-        $this->assertSame(2, StockMovement::where('order_id', 7)->count());
+        $this->assertSame(2, StockMovement::where('order_id', $orderId)->count());
     }
 
     public function test_a_reservation_is_all_or_nothing_and_lists_every_shortage(): void
