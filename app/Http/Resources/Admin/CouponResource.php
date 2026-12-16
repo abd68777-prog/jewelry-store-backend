@@ -34,7 +34,7 @@ class CouponResource extends JsonResource
             'is_active' => $this->is_active,
             'description' => $this->description,
             'category_ids' => $this->whenLoaded('categories', fn () => $this->categories->modelKeys()),
-            'total_discount_cents' => $this->whenAggregated('redemptions', 'discount_cents', 'sum', fn ($value) => (int) $value),
+            'total_discount_cents' => $this->when($this->resource->hasAttribute('redemptions_sum_discount_cents'), fn (): int => (int) $this->redemptions_sum_discount_cents),
             'order_ids' => $this->whenLoaded('redemptions', fn () => $this->redemptions->pluck('order_id')->filter()->values()),
         ];
     }

@@ -85,6 +85,7 @@ class ProductManager
             $copy->name_ar = $source->name_ar.' (نسخة)';
             $copy->name_en = $source->name_en.' (copy)';
             $copy->status = ProductStatus::Draft;
+            $copy->is_featured = false;
             $this->fillSlugs($copy);
             $copy->save();
 

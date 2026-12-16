@@ -1,0 +1,603 @@
+# Hand-written parts of openapi.yaml. Everything else is generated from the code: php artisan openapi:export
+info:
+  title: Jewelry Store API
+  version: 0.1.0
+  description: |
+    Backend of the bilingual jewelry store for two markets: GCC (Stripe) and Syria (Sham Cash).
+    **In development:** paths and fields can still change.
+
+    ## Sign-in
+    Users sign in with Clerk in the front end. Send the Clerk session token on every request:
+    `Authorization: Bearer <token>`. Tokens live about one minute, so ask Clerk for a fresh one per request.
+    The local account is created on the first authenticated request.
+
+    Dashboard (`/v1/admin`) routes are for the admin and staff. Staff also need the permission named in each
+    operation. A dashboard session ends after two hours without requests (401 `session_expired`): sign out of
+    Clerk and sign in again.
+
+    ## Headers
+    | Header | Use |
+    | --- | --- |
+    | `Accept-Language` | `ar` (default) or `en`: language of messages |
+    | `X-Market` | `GCC` or `SY`: catalog, stock and cart market. Default: the default market |
+    | `X-Region` | Country or governorate code, e.g. `AE`, `SY-DI`: sets the display currency |
+    | `X-Cart-Token` | Guest cart token returned by the cart endpoints. Keep it for 30 days |
+
+    ## Money
+    - Storefront amounts are integers in the currency's minor unit. `decimals` says how many digits are after
+      the point: `36725` with `decimals: 2` and `currency: AED` is 367.25 AED; KWD has 3 decimals, SYP has 0.
+    - Dashboard fields ending in `_cents` are US dollar cents.
+
+    ## Errors
+    Every error has the same shape: `{ "code": "...", "message": "..." }`. Branch on `code`; show `message`.
+    Validation errors (422 `validation_failed`) add `errors` with the messages per field.
+
+    | Status | Codes |
+    | --- | --- |
+    | 400 | `invalid_signature` |
+    | 401 | `unauthenticated`, `session_expired` |
+    | 403 | `forbidden`, `account_disabled` |
+    | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`) |
+    | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
+    | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
+    | 400 (headers) | `invalid_market`, `invalid_region` |
+    | 422 cart | `cart_empty`, `region_not_served`, `variant_unavailable`, `variant_required`, `out_of_stock`, `quantity_unavailable` (the last two add `available`) |
+    | 422 coupon | `coupon_not_found`, `coupon_inactive`, `coupon_not_started`, `coupon_expired`, `coupon_exhausted`, `coupon_wrong_market`, `coupon_requires_account`, `coupon_customer_limit`, `coupon_min_subtotal`, `coupon_not_applicable` |
+    | 422 dashboard | `product_not_publishable`, `import_invalid`, `invalid_image`, `invalid_quantity`, `invalid_transfer`, `staff_limit_reached` |
+    | 502, 503 | `invitation_failed`, `auth_unavailable`, `currency_unavailable`, `exchange_rate_missing` |
+servers:
+  - url: http://localhost:8000/api
+    description: Local development
+tags:
+  Store: Storefront for guests and customers
+  Admin: Dashboard for the admin and staff
+  System: Webhooks and monitoring
+securitySchemes:
+  clerk: { type: http, scheme: bearer, bearerFormat: JWT, description: Clerk session token }
+  monitoringToken: { type: http, scheme: bearer, description: 'The `HEALTH_TOKEN` of the server' }
+parameters:
+  AcceptLanguage: { name: Accept-Language, in: header, schema: { type: string, enum: [ar, en], default: ar } }
+  Market: { name: X-Market, in: header, description: Market to browse, schema: { $ref: '#/components/schemas/MarketCode' } }
+  Region: { name: X-Region, in: header, description: Country or governorate code; sets the display currency, schema: { type: string }, example: AE }
+  CartToken: { name: X-Cart-Token, in: header, description: Guest cart token, schema: { type: string } }
+  SvixId: { name: svix-id, in: header, required: true, schema: { type: string } }
+  SvixTimestamp: { name: svix-timestamp, in: header, required: true, schema: { type: string } }
+  SvixSignature: { name: svix-signature, in: header, required: true, schema: { type: string } }
+responses:
+  Error: { description: Any other error; see the codes in the introduction, schema: { $ref: '#/components/schemas/ApiError' } }
+  AuthenticationException: { description: Not signed in or the session ended, schema: { $ref: '#/components/schemas/ApiError' } }
+  AuthorizationException: { description: Not allowed, schema: { $ref: '#/components/schemas/ApiError' } }
+  ModelNotFoundException: { description: Not found, schema: { $ref: '#/components/schemas/ApiError' } }
+  ValidationException: { description: Invalid data or a refused request, schema: { $ref: '#/components/schemas/ValidationError' } }
+  TooManyRequests: { description: Too many requests, schema: { $ref: '#/components/schemas/ApiError' } }
+operations:
+  v1.health:
+    summary: System status for the monitoring bot
+    description: >-
+      200 when the status is `ok` or `warning`, 503 when it is `critical`. `problems` holds ready-to-send
+      sentences in the requested language. Use a client timeout of 15 seconds.
+    responses:
+      '200': { description: Running; warnings may need attention, schema: { $ref: '#/components/schemas/Health' } }
+      '401': { $ref: '#/components/responses/AuthenticationException' }
+      '503': { description: Something critical is down, schema: { $ref: '#/components/schemas/Health' } }
+  v1.webhooks.clerk:
+    summary: Receive Clerk user events
+    description: >-
+      Called by Clerk only, signed with Svix (`svix-id`, `svix-timestamp`, `svix-signature`). Handles
+      `user.created`, `user.updated` and `user.deleted`.
+    responses:
+      '204': { description: Accepted }
+      '400': { description: 'Invalid signature (`invalid_signature`)', schema: { $ref: '#/components/schemas/ApiError' } }
+  v1.store.bootstrap:
+    summary: First-load data - markets, suggested market and public settings
+    data:
+      settings: { type: object, properties: { store: { $ref: '#/components/schemas/StoreIdentity' } }, required: [store] }
+  v1.store.markets.index: { summary: List markets with their regions and currencies }
+  v1.store.home: { summary: Home page sections }
+  v1.store.categories.index: { summary: Category tree }
+  v1.store.categories.show: { summary: One category }
+  v1.store.collections.index: { summary: List collections }
+  v1.store.collections.show: { summary: One collection }
+  v1.store.products.index:
+    summary: Search and filter products
+    description: >-
+      24 per page. `price_min` and `price_max` are decimal amounts in the display currency. When a search has no
+      results, `meta.suggested_categories` offers alternatives. Approved traders also get `wholesale`.
+    optional: [suggested_categories]
+  v1.store.products.show:
+    summary: Product page
+    description: >-
+      The slug can be Arabic or English. A product hidden in the visitor's market returns 404
+      `product_unavailable_in_market` with the `markets` that have it.
+  v1.store.search.suggestions: { summary: Instant search suggestions (up to 6) }
+  v1.store.cart.show:
+    summary: Show the cart
+    description: >-
+      Re-priced and matched with stock on every read; `meta.notices` lists lines that were removed or reduced.
+      When a signed-in customer sends a guest `X-Cart-Token`, that cart is merged into the account.
+    meta: &cartMeta
+      notices: { type: array, items: { $ref: '#/components/schemas/CartNotice' } }
+      coupon_error:
+        description: Why the saved discount code no longer applies
+        anyOf: [{ $ref: '#/components/schemas/ApiError' }, { type: 'null' }]
+  v1.store.cart.items.store:
+    summary: Add a piece to the cart
+    description: Without a cart, one is created. Guests must keep the returned `data.token`.
+    meta: *cartMeta
+  v1.store.cart.items.update:
+    summary: Change a line's quantity
+    meta: *cartMeta
+  v1.store.cart.items.destroy:
+    summary: Remove a line
+    meta: *cartMeta
+  v1.store.cart.coupon.store:
+    summary: Apply a discount code
+    description: One code per cart; a new one replaces it. A refusal returns 422 with a `coupon_*` code.
+    meta: *cartMeta
+  v1.store.cart.coupon.destroy:
+    summary: Remove the discount code
+    meta: *cartMeta
+  v1.store.checkout.quote:
+    summary: Price the cart for a delivery destination
+    description: Send `address_id` (saved address) or `region`. Amounts are in the destination's currency.
+    meta: *cartMeta
+  v1.store.me.show: { summary: The signed-in customer }
+  v1.store.me.update:
+    summary: Update phone, language or market
+    description: Name and email are changed in Clerk.
+  v1.store.addresses.index: { summary: List saved addresses }
+  v1.store.addresses.store:
+    summary: Save an address
+    description: The region decides the market. GCC addresses need `street`; Syrian ones need `address_details`.
+  v1.store.addresses.update: { summary: Update an address }
+  v1.store.addresses.destroy: { summary: Delete an address }
+  v1.store.wishlist.index: { summary: List the wishlist }
+  v1.store.wishlist.store:
+    summary: Add a product to the wishlist
+    responses:
+      '200': { description: Already in the wishlist; the variant was updated, schema: { $ref: '#/components/schemas/WishlistEntry' } }
+      '201': { description: Added, schema: { $ref: '#/components/schemas/WishlistEntry' } }
+      '401': { $ref: '#/components/responses/AuthenticationException' }
+      '422': { $ref: '#/components/responses/ValidationException' }
+  v1.store.wishlist.destroy: { summary: Remove a product from the wishlist }
+  v1.store.wishlist.move-to-cart:
+    summary: Move a wishlist product to the cart
+    description: Needs `variant_id` unless one was saved with the product (422 `variant_required`).
+    meta: *cartMeta
+  v1.admin.me:
+    summary: The signed-in dashboard user and their permissions
+    data:
+      permissions: { type: array, items: { type: string }, example: [catalog.view, catalog.edit] }
+  v1.admin.permission-matrix: { summary: Sections and the levels staff can have }
+  v1.admin.staff.index: { summary: List staff }
+  v1.admin.staff.store: { summary: Invite a staff member (up to 3 active) }
+  v1.admin.staff.update: { summary: Change a staff member's permissions or status }
+  v1.admin.staff.destroy: { summary: Remove a staff member }
+  v1.admin.settings.show:
+    summary: Store settings
+    description: Secrets are never returned, only whether they are set.
+    data: &adminSettings
+      store: { $ref: '#/components/schemas/StoreIdentity' }
+      notifications: { type: object, properties: { admin_email: { type: [string, 'null'] } } }
+      inventory: { type: object, properties: { low_stock_threshold: { type: integer } } }
+      wholesale: { type: object, properties: { default_min_quantity: { type: integer } } }
+      sham_cash:
+        type: object
+        properties:
+          account_number: { type: [string, 'null'] }
+          account_holder: { type: [string, 'null'] }
+          instructions_ar: { type: [string, 'null'] }
+          instructions_en: { type: [string, 'null'] }
+          receipt_deadline_hours: { type: integer }
+      stripe:
+        type: object
+        properties:
+          mode: { type: string, enum: [test, live] }
+          publishable_key: { type: [string, 'null'] }
+          secret_key: { type: boolean, description: Whether it is set }
+          webhook_secret: { type: boolean, description: Whether it is set }
+  v1.admin.settings.update:
+    summary: Update store settings
+    data: *adminSettings
+  v1.admin.currencies.index: { summary: List currencies and exchange rates }
+  v1.admin.currencies.update: { summary: Update an exchange rate or rounding }
+  v1.admin.regions.index: { summary: List delivery regions and fees }
+  v1.admin.regions.update: { summary: 'Update a region''s fee, estimate or activation' }
+  v1.admin.markets.index: { summary: List markets }
+  v1.admin.markets.update: { summary: Update a market, description: 'Free shipping needs `shipping.edit`; the other fields need `settings.manage`.' }
+  v1.admin.coupons.index: { summary: List discount codes }
+  v1.admin.coupons.show: { summary: One discount code with its orders }
+  v1.admin.coupons.store: { summary: Create a discount code, description: '`value` is a percentage (1-100) or a fixed amount in US dollar cents.' }
+  v1.admin.coupons.update: { summary: Update a discount code }
+  v1.admin.coupons.destroy: { summary: Delete an unused discount code }
+  v1.admin.categories.index: { summary: Category tree }
+  v1.admin.categories.store: { summary: Create a category }
+  v1.admin.categories.update: { summary: Update a category }
+  v1.admin.categories.destroy: { summary: Delete an empty category }
+  v1.admin.collections.index: { summary: List collections }
+  v1.admin.collections.show: { summary: One collection with its product ids }
+  v1.admin.collections.store: { summary: Create a collection }
+  v1.admin.collections.update: { summary: Update a collection }
+  v1.admin.collections.destroy: { summary: Delete a collection }
+  v1.admin.collections.products.sync: { summary: Set a collection's products and their order }
+  v1.admin.option-values.index: { summary: List metals and sizes }
+  v1.admin.option-values.store: { summary: Add a metal or size }
+  v1.admin.option-values.update: { summary: Update a metal or size }
+  v1.admin.option-values.destroy: { summary: Delete an unused metal or size }
+  v1.admin.products.index: { summary: Search and filter products }
+  v1.admin.products.show: { summary: 'One product with variants, images and stock' }
+  v1.admin.products.store: { summary: Create a product }
+  v1.admin.products.update: { summary: Update a product }
+  v1.admin.products.destroy: { summary: Delete a product }
+  v1.admin.products.duplicate: { summary: Copy a product as a draft }
+  v1.admin.products.bulk: { summary: 'Publish, unpublish, archive, show or hide many products' }
+  v1.admin.products.import: { summary: Import products from xlsx or csv, description: 'All or nothing: any invalid row returns 422 `import_invalid` with the errors per row.' }
+  v1.admin.products.import.template: { summary: Download the import template }
+  v1.admin.products.variants.generate:
+    summary: Generate variants (metal x size)
+    responses:
+      '200': { description: Every combination already existed, schema: { $ref: '#/components/schemas/GeneratedVariants' } }
+      '201': { description: New variants were created, schema: { $ref: '#/components/schemas/GeneratedVariants' } }
+      '401': { $ref: '#/components/responses/AuthenticationException' }
+      '403': { $ref: '#/components/responses/AuthorizationException' }
+      '404': { $ref: '#/components/responses/ModelNotFoundException' }
+      '422': { $ref: '#/components/responses/ValidationException' }
+  v1.admin.products.variants.update: { summary: Update a variant }
+  v1.admin.products.variants.destroy: { summary: Delete a variant }
+  v1.admin.products.images.store: { summary: Upload product images (up to 10 per product) }
+  v1.admin.products.images.reorder: { summary: Set the order of all images }
+  v1.admin.products.images.update: { summary: 'Update an image''s texts, metal or primary flag' }
+  v1.admin.products.images.destroy: { summary: Delete an image }
+  v1.admin.inventory.adjust: { summary: Receive or correct stock }
+  v1.admin.inventory.transfer: { summary: Move stock between markets }
+  v1.admin.inventory.movements: { summary: Stock movement log }
+  v1.admin.inventory.low-stock: { summary: Variants at or below their stock threshold }
+  v1.admin.inventory.export: { summary: Download the stock report (xlsx or csv) }
+schemas:
+  ApiError:
+    type: object
+    required: [code, message]
+    properties:
+      code: { type: string, description: 'Stable code, see the list above', example: quantity_unavailable }
+      message: { type: string, description: In the requested language }
+  ValidationError:
+    allOf:
+      - $ref: '#/components/schemas/ApiError'
+      - type: object
+        properties:
+          errors:
+            description: Messages per field with `validation_failed`, or per file row with `import_invalid`
+            anyOf:
+              - { type: object, additionalProperties: { type: array, items: { type: string } } }
+              - type: array
+                items:
+                  type: object
+                  required: [row, messages]
+                  properties:
+                    row: { type: integer }
+                    messages: { type: array, items: { type: string } }
+  StoreIdentity:
+    type: object
+    required: [name_ar, name_en, logo_url, contact_email, social_links]
+    properties:
+      name_ar: { type: string }
+      name_en: { type: string }
+      logo_url: { type: [string, 'null'] }
+      contact_email: { type: [string, 'null'] }
+      social_links:
+        description: Link per network. An empty list when there are none
+        anyOf:
+          - { type: object, additionalProperties: { type: [string, 'null'] } }
+          - { type: array, maxItems: 0 }
+  CartNotice:
+    type: object
+    required: [type]
+    properties:
+      type: { type: string, enum: [removed, reduced, merged, market_changed] }
+      reason: { type: string, enum: [out_of_stock, unavailable], description: For `removed` }
+      variant_id: { type: integer }
+      sku: { type: string }
+      from: { type: integer, description: For `reduced` }
+      to: { type: integer, description: For `reduced` }
+      market: { $ref: '#/components/schemas/MarketCode' }
+  Money:
+    type: object
+    description: An integer amount in the currency's minor unit
+    required: [amount, currency, decimals]
+    properties:
+      amount: { type: integer, example: 36725 }
+      currency: { type: string, example: AED }
+      decimals: { type: integer, example: 2 }
+  NullableMoney:
+    description: Null when there is no amount, or the currency has no exchange rate yet
+    anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+  ImageUrls:
+    type: object
+    required: [thumb, gallery, zoom]
+    properties:
+      thumb: { type: string }
+      gallery: { type: string }
+      zoom: { type: string }
+  Badges:
+    type: object
+    required: [featured, new, discount_percent]
+    properties:
+      featured: { type: boolean }
+      new: { type: boolean }
+      discount_percent: { type: [integer, 'null'] }
+  Wholesale:
+    anyOf:
+      - type: object
+        required: [price, min_quantity]
+        properties:
+          price: { $ref: '#/components/schemas/NullableMoney' }
+          min_quantity: { type: integer }
+      - { type: 'null' }
+  ProductOption:
+    type: object
+    required: [id, code, name_ar, name_en, color_hex, available]
+    properties:
+      id: { type: integer }
+      code: { type: string }
+      name_ar: { type: string }
+      name_en: { type: string }
+      color_hex: { type: [string, 'null'] }
+      available: { type: boolean, description: False when no variant with it is in stock in this market }
+  ProductSpec:
+    type: object
+    required: [name_ar, name_en, value_ar, value_en]
+    properties:
+      name_ar: { type: string }
+      name_en: { type: string }
+      value_ar: { type: string }
+      value_en: { type: string }
+  ProductCardResource:
+    type: object
+    required: [id, sku, name_ar, name_en, slug_ar, slug_en, price, compare_at_price, badges, image]
+    properties:
+      id: { type: integer }
+      sku: { type: string }
+      name_ar: { type: string }
+      name_en: { type: string }
+      slug_ar: { type: string }
+      slug_en: { type: string }
+      price: { $ref: '#/components/schemas/NullableMoney' }
+      compare_at_price: { $ref: '#/components/schemas/NullableMoney' }
+      badges: { $ref: '#/components/schemas/Badges' }
+      image:
+        anyOf:
+          - type: object
+            required: [urls, alt_ar, alt_en]
+            properties:
+              urls: { $ref: '#/components/schemas/ImageUrls' }
+              alt_ar: { type: [string, 'null'] }
+              alt_en: { type: [string, 'null'] }
+          - { type: 'null' }
+      sold_out: { type: boolean }
+  TraderProductCardResource:
+    description: For approved traders where wholesale is enabled
+    allOf:
+      - $ref: '#/components/schemas/ProductCardResource'
+      - type: object
+        required: [wholesale]
+        properties:
+          wholesale: { $ref: '#/components/schemas/Wholesale' }
+  ProductDetailResource:
+    type: object
+    required: [id, sku, name_ar, name_en, slug_ar, slug_en, price, compare_at_price, badges, breadcrumbs, images, specs, options, variants, sold_out]
+    properties:
+      id: { type: integer }
+      sku: { type: string }
+      name_ar: { type: string }
+      name_en: { type: string }
+      slug_ar: { type: string }
+      slug_en: { type: string }
+      description_ar: { type: [string, 'null'] }
+      description_en: { type: [string, 'null'] }
+      seo_title_ar: { type: [string, 'null'] }
+      seo_title_en: { type: [string, 'null'] }
+      seo_description_ar: { type: [string, 'null'] }
+      seo_description_en: { type: [string, 'null'] }
+      price: { $ref: '#/components/schemas/NullableMoney' }
+      compare_at_price: { $ref: '#/components/schemas/NullableMoney' }
+      badges: { $ref: '#/components/schemas/Badges' }
+      breadcrumbs:
+        type: array
+        items:
+          type: object
+          required: [name_ar, name_en, slug_ar, slug_en]
+          properties:
+            name_ar: { type: string }
+            name_en: { type: string }
+            slug_ar: { type: string }
+            slug_en: { type: string }
+      images:
+        type: array
+        items:
+          type: object
+          required: [id, metal_id, is_primary, urls, alt_ar, alt_en]
+          properties:
+            id: { type: integer }
+            metal_id: { type: [integer, 'null'], description: Show this image when the metal is chosen }
+            is_primary: { type: boolean }
+            urls: { $ref: '#/components/schemas/ImageUrls' }
+            alt_ar: { type: [string, 'null'] }
+            alt_en: { type: [string, 'null'] }
+      specs: { type: array, items: { $ref: '#/components/schemas/ProductSpec' } }
+      options:
+        type: object
+        required: [metals, sizes]
+        properties:
+          metals: { type: array, items: { $ref: '#/components/schemas/ProductOption' } }
+          sizes: { type: array, items: { $ref: '#/components/schemas/ProductOption' } }
+      variants:
+        type: array
+        items:
+          type: object
+          required: [id, sku, metal_id, size_id, available, low_stock]
+          properties:
+            id: { type: integer }
+            sku: { type: string }
+            metal_id: { type: [integer, 'null'] }
+            size_id: { type: [integer, 'null'] }
+            available: { type: integer, description: Pieces available in the visitor's market }
+            low_stock: { type: boolean, description: Only 1 or 2 pieces left }
+            wholesale_price:
+              description: Only for approved traders
+              anyOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+      sold_out: { type: boolean }
+      similar: { type: array, items: { $ref: '#/components/schemas/ProductCardResource' } }
+  TraderProductDetailResource:
+    description: For approved traders where wholesale is enabled
+    allOf:
+      - $ref: '#/components/schemas/ProductDetailResource'
+      - type: object
+        required: [wholesale]
+        properties:
+          wholesale: { $ref: '#/components/schemas/Wholesale' }
+  CartResource:
+    type: object
+    description: Amounts are integers in the minor unit of `currency`. A visitor without a cart gets only empty values.
+    required: [token, items, item_count, coupon, summary]
+    properties:
+      token: { type: [string, 'null'], description: Guest cart token; null for signed-in customers }
+      market: { $ref: '#/components/schemas/MarketCode' }
+      currency:
+        type: object
+        required: [code, decimals, rate_per_usd]
+        properties:
+          code: { type: string }
+          decimals: { type: integer }
+          rate_per_usd: { type: string }
+      items: { type: array, items: { $ref: '#/components/schemas/CartLine' } }
+      item_count: { type: integer }
+      coupon:
+        anyOf:
+          - type: object
+            required: [code, type, value]
+            properties:
+              code: { type: string }
+              type: { $ref: '#/components/schemas/CouponType' }
+              value: { type: integer }
+          - { type: 'null' }
+      summary:
+        anyOf:
+          - type: object
+            required: [subtotal, discount, shipping, total, free_shipping]
+            properties:
+              subtotal: { type: integer }
+              discount: { type: integer }
+              shipping: { type: [integer, 'null'], description: Null until a destination is chosen (quote) }
+              total: { type: integer }
+              free_shipping:
+                anyOf:
+                  - type: object
+                    required: [threshold, remaining]
+                    properties:
+                      threshold: { type: integer }
+                      remaining: { type: integer, description: 0 when shipping is free }
+                  - { type: 'null' }
+          - { type: 'null' }
+  CartLine:
+    type: object
+    required: [id, variant_id, sku, product, metal, size, quantity, available, price_type, unit_price, line_total, wholesale_hint]
+    properties:
+      id: { type: integer }
+      variant_id: { type: integer }
+      sku: { type: string }
+      product:
+        type: object
+        required: [id, name_ar, name_en, slug_ar, slug_en, image]
+        properties:
+          id: { type: integer }
+          name_ar: { type: string }
+          name_en: { type: string }
+          slug_ar: { type: string }
+          slug_en: { type: string }
+          image: { anyOf: [{ $ref: '#/components/schemas/ImageUrls' }, { type: 'null' }] }
+      metal: { type: [object, 'null'] }
+      size: { type: [object, 'null'] }
+      quantity: { type: integer }
+      available: { type: integer }
+      price_type: { type: string, enum: [retail, wholesale] }
+      unit_price: { type: integer }
+      line_total: { type: integer }
+      wholesale_hint:
+        description: For traders below the wholesale minimum
+        anyOf:
+          - type: object
+            required: [min_quantity, missing_quantity]
+            properties:
+              min_quantity: { type: integer }
+              missing_quantity: { type: integer }
+          - { type: 'null' }
+  WishlistEntry:
+    type: object
+    required: [data]
+    properties:
+      data:
+        type: object
+        required: [product_id, product_variant_id]
+        properties:
+          product_id: { type: integer }
+          product_variant_id: { type: [integer, 'null'] }
+  GeneratedVariants:
+    type: object
+    required: [data, meta]
+    properties:
+      data: { type: array, items: { $ref: '#/components/schemas/ProductVariantResource' } }
+      meta: { type: object, required: [created], properties: { created: { type: integer } } }
+  HealthStatus: { type: string, enum: [ok, warning, critical, unknown] }
+  HealthCheck:
+    type: object
+    description: Each check adds its own measurements, e.g. `latency_ms`
+    required: [status, message]
+    properties:
+      status: { $ref: '#/components/schemas/HealthStatus' }
+      message: { type: [string, 'null'] }
+    additionalProperties: true
+  Health:
+    type: object
+    required: [status, problems, checked_at, duration_ms, app, checks]
+    properties:
+      status: { $ref: '#/components/schemas/HealthStatus' }
+      problems: { type: array, items: { type: string } }
+      checked_at: { type: string, format: date-time }
+      duration_ms: { type: integer }
+      app:
+        type: object
+        properties:
+          name: { type: string }
+          environment: { type: string }
+          php: { type: string }
+          laravel: { type: string }
+      checks:
+        type: object
+        required: [database, cache, storage, queue, scheduler, migrations, clerk, server]
+        additionalProperties: { $ref: '#/components/schemas/HealthCheck' }
+# Single properties the generator gets wrong, merged into generated schemas.
+properties:
+  AdminCategoryResource: { image_url: { type: [string, 'null'] } }
+  AdminCollectionResource: { image_url: { type: [string, 'null'] }, product_ids: { type: array, items: { type: integer } } }
+  CategoryResource: { image_url: { type: [string, 'null'] } }
+  CollectionResource: { image_url: { type: [string, 'null'] } }
+  CouponResource: { category_ids: { type: array, items: { type: integer } }, order_ids: { type: array, items: { type: integer } } }
+  ProductResource:
+    markets: { type: array, items: { $ref: '#/components/schemas/MarketCode' } }
+    collection_ids: { type: array, items: { type: integer } }
+    specs: { type: array, items: { $ref: '#/components/schemas/ProductSpec' } }
+  ProductVariantResource:
+    stock:
+      type: array
+      items:
+        type: object
+        required: [market, quantity, reserved, available]
+        properties:
+          market: { $ref: '#/components/schemas/MarketCode' }
+          quantity: { type: integer }
+          reserved: { type: integer }
+          available: { type: integer }
+  StaffResource: { permissions: { type: object, description: Level per section, additionalProperties: { type: string } } }
+  StockLevelResource: { threshold: { type: integer } }
+  ReorderProductImagesRequest: { image_ids: { type: array, description: 'Every image id of the product, in display order', items: { type: integer } } }

@@ -56,8 +56,8 @@ class ProductResource extends JsonResource
             'images' => ProductImageResource::collection($this->whenLoaded('images')),
             'variants' => ProductVariantResource::collection($this->whenLoaded('variants')),
             'variants_count' => $this->whenCounted('variants'),
-            'stock_quantity' => $this->whenAggregated('stockLevels', 'quantity', 'sum', fn ($value) => (int) $value),
-            'stock_reserved' => $this->whenAggregated('stockLevels', 'reserved', 'sum', fn ($value) => (int) $value),
+            'stock_quantity' => $this->when($this->resource->hasAttribute('stock_levels_sum_quantity'), fn (): int => (int) $this->stock_levels_sum_quantity),
+            'stock_reserved' => $this->when($this->resource->hasAttribute('stock_levels_sum_reserved'), fn (): int => (int) $this->stock_levels_sum_reserved),
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

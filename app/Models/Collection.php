@@ -35,6 +35,17 @@ class Collection extends Model
     use HasFactory;
 
     /**
+     * Defaults of the table, so a new record shows them without reading it again.
+     *
+     * @var array<string, mixed>
+     */
+    protected $attributes = [
+        'sort_order' => 0,
+        'show_on_home' => false,
+        'is_active' => true,
+    ];
+
+    /**
      * Get the attributes that should be cast.
      *
      * @return array<string, string>

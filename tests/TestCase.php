@@ -6,9 +6,12 @@ use App\Models\User;
 use App\Services\StaffManager;
 use Database\Seeders\PermissionSeeder;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Tests\Concerns\ChecksOpenApiResponses;
 
 abstract class TestCase extends BaseTestCase
 {
+    use ChecksOpenApiResponses;
+
     /**
      * Authenticate as the store owner through the Clerk guard (bypasses token verification).
      */
