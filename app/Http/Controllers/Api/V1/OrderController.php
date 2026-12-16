@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\V1\UploadReceiptRequest;
+use App\Http\Resources\OrderResource;
+use App\Models\Order;
+use App\Services\Payments\ShamCashReceipts;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+/**
+ * The customer's own orders and their Sham Cash receipts (FR-ACC-02, FR-SC-02..05). Another customer's order number
+ * answers 404.
+ */
+class OrderController extends Controller
+{
+    public function show(Request $request, string $number): OrderResource
+    {
+        return $this->resource($this->order($request, $number));
+    }
+
+    public function uploadReceipt(UploadReceiptRequest $request, string $number, ShamCashReceipts $receipts): OrderResource
+    {
+        $order = $receipts->upload(
+            $this->order($request, $number),
+            $request->file('receipt'),
+            $request->validated('transaction_number'),
+            $request->validated('note'),
+        );
+
+        return $this->resource($order);
+    }
+
+    /**
+     * The latest receipt file.
+     */
+    public function receipt(Request $request, string $number, ShamCashReceipts $receipts): StreamedResponse
+    {
+        return $receipts->file($this->order($request, $number)->latestPayment()->firstOrFail());
+    }
+
+    private function order(Request $request, string $number): Order
+    {
+        return $request->user()->orders()->where('number', $number)->firstOrFail();
+    }
+
+    private function resource(Order $order): OrderResource
+    {
+        return new OrderResource($order->load(OrderResource::RELATIONS));
+    }
+}

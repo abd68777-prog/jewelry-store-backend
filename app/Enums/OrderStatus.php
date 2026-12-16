@@ -18,7 +18,8 @@ enum OrderStatus: string
     case Returned = 'returned';
 
     /**
-     * The statuses this one may move to (FR-ORD-04).
+     * The statuses this one may move to (FR-ORD-04). A receipt review may also send the order back to "pending
+     * payment" for a clearer receipt (FR-SC-08).
      *
      * @return list<self>
      */
@@ -26,7 +27,7 @@ enum OrderStatus: string
     {
         return match ($this) {
             self::PendingPayment => [self::Confirmed, self::PendingReceiptReview, self::Cancelled],
-            self::PendingReceiptReview => [self::Confirmed, self::Rejected],
+            self::PendingReceiptReview => [self::Confirmed, self::Rejected, self::PendingPayment],
             self::Confirmed => [self::Processing, self::Cancelled],
             self::Processing => [self::Shipped, self::Cancelled],
             self::Shipped => [self::Delivered],

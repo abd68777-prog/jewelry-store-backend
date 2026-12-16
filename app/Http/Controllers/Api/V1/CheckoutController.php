@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api\V1;
 
+use App\Enums\PaymentMethod;
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\V1\PlaceOrderRequest;
@@ -15,6 +16,7 @@ use App\Models\User;
 use App\Services\Cart\CartPricer;
 use App\Services\Cart\CartService;
 use App\Services\Orders\CheckoutService;
+use App\Services\Payments\ShamCashReceipts;
 use App\Services\Payments\StripeCheckout;
 use App\Services\StorefrontViewer;
 use Illuminate\Http\JsonResponse;
@@ -56,7 +58,7 @@ class CheckoutController extends Controller
      * Stock, prices, the coupon and the address are checked again; the order is refused when the total is not the
      * one the customer saw (FR-CHK-07).
      */
-    public function store(PlaceOrderRequest $request, CartService $carts, CartPricer $pricer, CheckoutService $checkout, StripeCheckout $stripeCheckout): JsonResponse
+    public function store(PlaceOrderRequest $request, CartService $carts, CartPricer $pricer, CheckoutService $checkout, StripeCheckout $stripeCheckout, ShamCashReceipts $receipts): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
@@ -82,6 +84,10 @@ class CheckoutController extends Controller
 
         if ($cart === null || $cart->items->isEmpty()) {
             throw new ApiException('cart_empty', __('Your cart is empty.'), 422);
+        }
+
+        if ($cart->market->payment_method === PaymentMethod::ShamCash && ! $receipts->isConfigured()) {
+            throw new ApiException('payment_unavailable', __('Payment is temporarily unavailable. Please try again shortly.'), 503);
         }
 
         $address = $this->orderAddress($request, $user);
@@ -116,7 +122,7 @@ class CheckoutController extends Controller
 
     private function respond(Order $order, bool $isNew = false): JsonResponse
     {
-        return (new OrderResource($order->load(['market', 'items.product.primaryImage', 'latestPayment'])))
+        return (new OrderResource($order->load(OrderResource::RELATIONS)))
             ->response()
             ->setStatusCode($isNew ? Response::HTTP_CREATED : Response::HTTP_OK);
     }

@@ -13,7 +13,7 @@ use App\Models\Cart;
 use App\Models\OptionValue;
 use App\Models\Order;
 use App\Models\User;
-use App\Services\StoreSettings;
+use App\Services\Payments\ShamCashReceipts;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -31,7 +31,7 @@ class CheckoutService
 
     public function __construct(
         private readonly OrderStateMachine $stateMachine,
-        private readonly StoreSettings $settings,
+        private readonly ShamCashReceipts $receipts,
     ) {}
 
     public function existing(User $user, string $idempotencyKey): ?Order
@@ -141,7 +141,7 @@ class CheckoutService
     {
         return $isStripe
             ? now()->addMinutes(self::STRIPE_MINUTES)
-            : now()->addHours((int) $this->settings->get('sham_cash.receipt_deadline_hours'));
+            : $this->receipts->newDeadline();
     }
 
     /**

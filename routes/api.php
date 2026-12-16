@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\V1\CheckoutController;
 use App\Http\Controllers\Api\V1\ClerkWebhookController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\MarketController;
+use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\ProductController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\SearchController;
@@ -52,6 +53,9 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::patch('/me', [ProfileController::class, 'update'])->name('me.update');
 
             Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
+            Route::get('/orders/{number}', [OrderController::class, 'show'])->name('orders.show');
+            Route::get('/orders/{number}/receipt', [OrderController::class, 'receipt'])->name('orders.receipt.show');
+            Route::post('/orders/{number}/receipt', [OrderController::class, 'uploadReceipt'])->name('orders.receipt.store')->middleware('throttle:uploads');
 
             Route::get('/addresses', [AddressController::class, 'index'])->name('addresses.index');
             Route::post('/addresses', [AddressController::class, 'store'])->name('addresses.store');
@@ -98,6 +102,14 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::post('/coupons', [Admin\CouponController::class, 'store'])->name('coupons.store');
             Route::patch('/coupons/{coupon}', [Admin\CouponController::class, 'update'])->name('coupons.update');
             Route::delete('/coupons/{coupon}', [Admin\CouponController::class, 'destroy'])->name('coupons.destroy');
+        });
+
+        Route::middleware('can:receipts.review')->prefix('receipts')->name('receipts.')->group(function () {
+            Route::get('/', [Admin\ReceiptController::class, 'index'])->name('index');
+            Route::get('/{receipt}', [Admin\ReceiptController::class, 'show'])->name('show')->whereNumber('receipt');
+            Route::get('/{receipt}/file', [Admin\ReceiptController::class, 'file'])->name('file')->whereNumber('receipt');
+            Route::post('/{receipt}/approve', [Admin\ReceiptController::class, 'approve'])->name('approve')->whereNumber('receipt');
+            Route::post('/{receipt}/reject', [Admin\ReceiptController::class, 'reject'])->name('reject')->whereNumber('receipt');
         });
 
         Route::middleware('can:catalog.view')->group(function () {

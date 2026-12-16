@@ -48,6 +48,12 @@ return [
         'staff_invitation_redirect_url' => env('CLERK_STAFF_INVITATION_REDIRECT_URL'),
     ],
 
+    // Pages of the front end linked from emails; {order} and {receipt} are replaced.
+    'storefront' => [
+        'order_url' => env('STORE_ORDER_URL', 'http://localhost:3000/account/orders/{order}'),
+        'receipt_review_url' => env('DASHBOARD_RECEIPT_URL', 'http://localhost:3001/receipts/{receipt}'),
+    ],
+
     'stripe' => [
         // Used until the owner sets the keys in the dashboard settings.
         'secret' => env('STRIPE_SECRET'),

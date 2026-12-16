@@ -5,6 +5,7 @@ namespace App\Services\Orders;
 use App\Enums\OrderStatus;
 use App\Enums\StockState;
 use App\Exceptions\ApiException;
+use App\Exceptions\InsufficientStockException;
 use App\Models\Coupon;
 use App\Models\CouponRedemption;
 use App\Models\Order;
@@ -52,9 +53,9 @@ class OrderStateMachine
             }
 
             match ($next) {
-                OrderStatus::PendingReceiptReview => $this->holdStock($order),
+                OrderStatus::PendingReceiptReview => $this->holdStockIfAvailable($order),
                 OrderStatus::Confirmed => $this->confirm($order),
-                OrderStatus::Cancelled, OrderStatus::Rejected => $this->undo($order, $actor, $reason),
+                OrderStatus::Cancelled, OrderStatus::Rejected, OrderStatus::PendingPayment => $this->undo($order, $actor, $reason),
                 default => null,
             };
 
@@ -79,6 +80,19 @@ class OrderStateMachine
         if ($order->stock_state === StockState::None) {
             $this->stock->reserve($order->stockLines(), $order->market, $order->id);
             $order->stock_state = StockState::Reserved;
+        }
+    }
+
+    /**
+     * The customer may have transferred the money before the last piece was sold, so the receipt is still reviewed.
+     * Confirming then needs the pieces to be in stock again (UC-04 4c).
+     */
+    private function holdStockIfAvailable(Order $order): void
+    {
+        try {
+            $this->holdStock($order);
+        } catch (InsufficientStockException) {
+            $order->stock_state = StockState::None;
         }
     }
 

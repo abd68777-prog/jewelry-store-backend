@@ -41,7 +41,7 @@ info:
     | 403 order | `email_not_verified` |
     | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
-    | 409 orders | `invalid_transition` (adds `status` and `allowed`) |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used` |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
     | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
     | 400 (headers) | `invalid_market`, `invalid_region` |
@@ -165,7 +165,8 @@ operations:
       - GCC: send the customer to `payment_url` (Stripe). The pieces are held until `expires_at`, about 30 minutes,
         and the cart stays until the payment succeeds. A new order cancels the customer's previous unpaid one.
         On 503 `payment_unavailable` the order exists without a page: retry with the same key.
-      - Syria: the cart is emptied, and the receipt must be uploaded before `expires_at`.
+      - Syria: the cart is emptied. Show `sham_cash` with the amount, and upload the receipt before `expires_at`.
+        503 `payment_unavailable` means the store has not set its Sham Cash account; no order is created.
 
       On 409 `cart_changed`, `total_changed` or `insufficient_stock`: reload the cart, ask for a new quote and let
       the customer confirm again.
@@ -177,6 +178,38 @@ operations:
       '404': { $ref: '#/components/responses/ModelNotFoundException' }
       '409': { description: 'The cart, stock or total changed', schema: { $ref: '#/components/schemas/ApiError' } }
       '422': { $ref: '#/components/responses/ValidationException' }
+  v1.store.orders.show:
+    summary: One order of the customer
+    description: >-
+      `sham_cash` holds the transfer instructions while a receipt can be uploaded. When `is_available` is false a
+      piece was sold meanwhile: warn the customer before they transfer.
+    responses:
+      '200': { description: Success, schema: { $ref: '#/components/schemas/OrderResponse' } }
+      '401': { $ref: '#/components/responses/AuthenticationException' }
+  v1.store.orders.receipt.show:
+    summary: The customer's latest receipt file
+    description: Send the bearer token and show the result as a blob; a plain `<img src>` has no token.
+    responses: &receiptFile
+      '200':
+        description: The file
+        content:
+          image/jpeg: { schema: { type: string, format: binary } }
+          image/png: { schema: { type: string, format: binary } }
+          application/pdf: { schema: { type: string, format: binary } }
+      '401': { $ref: '#/components/responses/AuthenticationException' }
+      '404': { $ref: '#/components/responses/ModelNotFoundException' }
+  v1.store.orders.receipt.store:
+    summary: Upload the Sham Cash receipt
+    description: >-
+      `multipart/form-data` with a JPG, PNG or PDF up to 5 MB. The order moves to `pending_receipt_review`. When a
+      reviewer asks for a clearer image the order returns to `pending_payment` with `receipt.rejection_reason` and a
+      new `expires_at`.
+    responses:
+      '200': { description: Receipt received, schema: { $ref: '#/components/schemas/OrderResponse' } }
+      '401': { $ref: '#/components/responses/AuthenticationException' }
+      '409': { description: 'The deadline passed (`receipt_deadline_passed`) or the order does not wait for a receipt (`invalid_transition`)', schema: { $ref: '#/components/schemas/ApiError' } }
+      '422': { $ref: '#/components/responses/ValidationException' }
+      '429': { $ref: '#/components/responses/TooManyRequests' }
   v1.store.me.show: { summary: The signed-in customer }
   v1.store.me.update:
     summary: Update phone, language or market
@@ -289,6 +322,22 @@ operations:
   v1.admin.inventory.movements: { summary: Stock movement log }
   v1.admin.inventory.low-stock: { summary: Variants at or below their stock threshold }
   v1.admin.inventory.export: { summary: Download the stock report (xlsx or csv) }
+  v1.admin.receipts.index: { summary: 'Sham Cash receipts waiting for review, oldest first' }
+  v1.admin.receipts.show: { summary: One receipt with its order }
+  v1.admin.receipts.file:
+    summary: The receipt file
+    description: Send the bearer token and show the result as a blob; a plain `<img src>` has no token.
+    responses: *receiptFile
+  v1.admin.receipts.approve:
+    summary: Confirm that the money arrived
+    description: >-
+      Confirms the order and deducts its pieces. 409 `insufficient_stock` when a piece is missing: restock it or
+      reject. 409 `receipt_already_reviewed` when someone decided first.
+  v1.admin.receipts.reject:
+    summary: Reject the receipt
+    description: >-
+      The customer sees `reason`. With `allow_reupload` the order waits for a clearer receipt instead of ending;
+      this works once per order (409 `receipt_reupload_used`).
 schemas:
   ApiError:
     type: object
@@ -606,7 +655,7 @@ schemas:
   OrderResource:
     type: object
     description: Amounts are integers in the minor unit of `currency`
-    required: [number, market, status, payment_status, payment_method, currency, summary, coupon_code, items, address, payment_url, expires_at, created_at]
+    required: [number, market, status, payment_status, payment_method, currency, summary, total_usd_cents, coupon_code, items, address, payment_url, sham_cash, receipt, expires_at, created_at]
     properties:
       number: { type: string, example: GCC-10234 }
       market: { $ref: '#/components/schemas/MarketCode' }
@@ -627,6 +676,7 @@ schemas:
           discount: { type: integer }
           shipping: { type: integer }
           total: { type: integer }
+      total_usd_cents: { type: integer, description: The same total in US dollar cents }
       coupon_code: { type: [string, 'null'] }
       items:
         type: array
@@ -664,6 +714,29 @@ schemas:
           address_details: { type: [string, 'null'] }
           notes: { type: [string, 'null'] }
       payment_url: { type: [string, 'null'], description: Stripe page of an unpaid GCC order }
+      sham_cash:
+        description: How to transfer the money; null when no receipt can be uploaded
+        anyOf:
+          - type: object
+            required: [account_number, account_holder, instructions, is_available]
+            properties:
+              account_number: { type: [string, 'null'] }
+              account_holder: { type: [string, 'null'] }
+              instructions: { type: [string, 'null'], description: In the requested language }
+              is_available: { type: boolean, description: False when a piece was sold meanwhile }
+          - { type: 'null' }
+      receipt:
+        description: The latest Sham Cash receipt
+        anyOf:
+          - type: object
+            required: [status, rejection_reason, transaction_number, note, uploaded_at]
+            properties:
+              status: { type: string, enum: [under_review, approved, rejected] }
+              rejection_reason: { type: [string, 'null'] }
+              transaction_number: { type: [string, 'null'] }
+              note: { type: [string, 'null'] }
+              uploaded_at: { type: string, format: date-time }
+          - { type: 'null' }
       expires_at: { type: [string, 'null'], format: date-time, description: Payment or receipt deadline }
       created_at: { type: string, format: date-time }
   WishlistEntry:
@@ -732,6 +805,28 @@ properties:
           quantity: { type: integer }
           reserved: { type: integer }
           available: { type: integer }
+  ReceiptResource:
+    amount: { type: integer, description: In the minor unit of `currency` }
+    is_stock_held: { type: [boolean, 'null'], description: False when a piece was sold before the upload; approving then needs new stock. Null after the review }
+    order:
+      type: object
+      required: [number, status, customer_name, customer_phone, created_at, items]
+      properties:
+        number: { type: string, example: SY-10235 }
+        status: { $ref: '#/components/schemas/OrderStatus' }
+        customer_name: { type: string }
+        customer_phone: { type: string }
+        created_at: { type: string, format: date-time }
+        items:
+          type: array
+          items:
+            type: object
+            required: [sku, name_ar, name_en, quantity]
+            properties:
+              sku: { type: string }
+              name_ar: { type: string }
+              name_en: { type: string }
+              quantity: { type: integer }
   StaffResource: { permissions: { type: object, description: Level per section, additionalProperties: { type: string } } }
   StockLevelResource: { threshold: { type: integer } }
   ReorderProductImagesRequest: { image_ids: { type: array, description: 'Every image id of the product, in display order', items: { type: integer } } }

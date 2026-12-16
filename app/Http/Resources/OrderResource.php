@@ -5,6 +5,8 @@ namespace App\Http\Resources;
 use App\Enums\OrderStatus;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\Payment;
+use App\Services\Payments\ShamCashReceipts;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -15,6 +17,8 @@ use Illuminate\Http\Resources\Json\JsonResource;
  */
 class OrderResource extends JsonResource
 {
+    public const RELATIONS = ['market', 'items.product.primaryImage', 'latestPayment'];
+
     /**
      * Transform the resource into an array.
      *
@@ -35,6 +39,7 @@ class OrderResource extends JsonResource
                 'shipping' => $this->shipping,
                 'total' => $this->total,
             ],
+            'total_usd_cents' => $this->total_usd_cents,
             'coupon_code' => $this->coupon_code,
             'items' => $this->items->map(fn (OrderItem $item): array => [
                 'sku' => $item->sku,
@@ -50,8 +55,24 @@ class OrderResource extends JsonResource
             ])->values(),
             'address' => $this->shipping_address,
             'payment_url' => $this->status === OrderStatus::PendingPayment ? $this->latestPayment?->checkout_url : null,
+            'sham_cash' => app(ShamCashReceipts::class)->instructions($this->resource),
+            'receipt' => $this->receipt($this->latestPayment),
             'expires_at' => $this->expires_at,
             'created_at' => $this->created_at,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function receipt(?Payment $payment): ?array
+    {
+        return $payment?->receiptStatus() === null ? null : [
+            'status' => $payment->receiptStatus(),
+            'rejection_reason' => $payment->rejection_reason,
+            'transaction_number' => $payment->transaction_number,
+            'note' => $payment->customer_note,
+            'uploaded_at' => $payment->created_at,
         ];
     }
 }

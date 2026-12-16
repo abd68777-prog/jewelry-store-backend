@@ -4,7 +4,10 @@ namespace App\Models;
 
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
+use App\Enums\ReceiptStatus;
 use Database\Factories\PaymentFactory;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -37,6 +40,30 @@ class Payment extends Model
             'reviewed_at' => 'datetime',
             'paid_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Uploaded Sham Cash receipts.
+     *
+     * @param  Builder<Payment>  $query
+     */
+    #[Scope]
+    protected function receipts(Builder $query): void
+    {
+        $query->whereNotNull('receipt_path');
+    }
+
+    /**
+     * Null for payments without a receipt.
+     */
+    public function receiptStatus(): ?ReceiptStatus
+    {
+        return match (true) {
+            $this->receipt_path === null => null,
+            $this->reviewed_at === null => ReceiptStatus::UnderReview,
+            $this->rejection_reason !== null => ReceiptStatus::Rejected,
+            default => ReceiptStatus::Approved,
+        };
     }
 
     /**

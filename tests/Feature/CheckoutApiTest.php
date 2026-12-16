@@ -17,6 +17,7 @@ use App\Models\Region;
 use App\Models\StockLevel;
 use App\Models\User;
 use App\Services\Orders\OrderStateMachine;
+use App\Services\StoreSettings;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -78,6 +79,7 @@ class CheckoutApiTest extends TestCase
 
     public function test_a_syrian_order_empties_the_cart_and_holds_nothing_before_the_receipt(): void
     {
+        app(StoreSettings::class)->update(['sham_cash.account_number' => '1234567890']);
         $variant = $this->cartWith($this->syria, stock: 3, quantity: 1);
         $total = $this->quotedTotal($this->syria);
 
@@ -91,6 +93,18 @@ class CheckoutApiTest extends TestCase
         $this->assertEqualsWithDelta(48, now()->diffInHours($order->expires_at), 1);
         $this->assertStock($variant, $this->syria, 3, 0);
         $this->assertSame(0, Cart::sole()->items()->count());
+    }
+
+    public function test_a_syrian_order_is_refused_until_the_store_sets_its_account(): void
+    {
+        $this->cartWith($this->syria, stock: 3, quantity: 1);
+
+        $this->place($this->syria, ['expected_total' => $this->quotedTotal($this->syria)])
+            ->assertServiceUnavailable()
+            ->assertJsonPath('code', 'payment_unavailable');
+
+        $this->assertSame(0, Order::count());
+        $this->assertSame(1, Cart::sole()->items()->count());
     }
 
     public function test_the_same_idempotency_key_returns_the_same_order(): void

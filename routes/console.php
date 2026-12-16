@@ -18,6 +18,11 @@ Schedule::call(fn () => Cache::forever(HealthChecker::SCHEDULER_HEARTBEAT_KEY, n
     ->name('health-heartbeat');
 
 /*
-| Cancels Stripe orders nobody paid, in case the webhook did not arrive (FR-PAY-07).
+| Cancels orders nobody paid: Stripe when the webhook did not arrive (FR-PAY-07), Sham Cash without a receipt (FR-SC-07).
 */
 Schedule::command('orders:cancel-unpaid')->everyMinute()->withoutOverlapping(10);
+
+/*
+| Reminds Syrian customers 12 hours before the receipt deadline (FR-SC-07).
+*/
+Schedule::command('orders:remind-receipts')->everyFiveMinutes()->withoutOverlapping(10);

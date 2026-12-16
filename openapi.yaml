@@ -42,7 +42,7 @@ info:
     | 403 order | `email_not_verified` |
     | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
-    | 409 orders | `invalid_transition` (adds `status` and `allowed`) |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used` |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
     | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
     | 400 (headers) | `invalid_market`, `invalid_region` |
@@ -89,6 +89,9 @@ tags:
     name: 'Admin: ProductVariant'
     description: 'Dashboard for the admin and staff'
   -
+    name: 'Admin: Receipt'
+    description: 'Dashboard for the admin and staff'
+  -
     name: 'Admin: Region'
     description: 'Dashboard for the admin and staff'
   -
@@ -114,6 +117,9 @@ tags:
     description: 'Storefront for guests and customers'
   -
     name: 'Store: Market'
+    description: 'Storefront for guests and customers'
+  -
+    name: 'Store: Order'
     description: 'Storefront for guests and customers'
   -
     name: 'Store: Product'
@@ -2624,6 +2630,304 @@ paths:
       security:
         -
           clerk: []
+  /v1/admin/receipts:
+    get:
+      operationId: v1.admin.receipts.index
+      summary: 'Sham Cash receipts waiting for review, oldest first'
+      tags:
+        - 'Admin: Receipt'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ReceiptResource'
+                  links:
+                    type: object
+                    properties:
+                      first:
+                        type:
+                          - string
+                          - 'null'
+                      last:
+                        type:
+                          - string
+                          - 'null'
+                      prev:
+                        type:
+                          - string
+                          - 'null'
+                      next:
+                        type:
+                          - string
+                          - 'null'
+                    required:
+                      - first
+                      - last
+                      - prev
+                      - next
+                  meta:
+                    type: object
+                    properties:
+                      current_page:
+                        type: integer
+                        minimum: 1
+                      from:
+                        type:
+                          - integer
+                          - 'null'
+                        minimum: 1
+                      last_page:
+                        type: integer
+                        minimum: 1
+                      links:
+                        type: array
+                        description: 'Generated paginator links.'
+                        items:
+                          type: object
+                          properties:
+                            url:
+                              type:
+                                - string
+                                - 'null'
+                            label:
+                              type: string
+                            active:
+                              type: boolean
+                            page:
+                              type:
+                                - integer
+                                - 'null'
+                          required:
+                            - url
+                            - label
+                            - active
+                      path:
+                        type:
+                          - string
+                          - 'null'
+                        description: 'Base path for paginator generated URLs.'
+                      per_page:
+                        type: integer
+                        description: 'Number of items shown per page.'
+                        minimum: 0
+                      to:
+                        type:
+                          - integer
+                          - 'null'
+                        description: 'Number of the last item in the slice.'
+                        minimum: 1
+                      total:
+                        type: integer
+                        description: 'Total number of items being paginated.'
+                        minimum: 0
+                    required:
+                      - current_page
+                      - from
+                      - last_page
+                      - links
+                      - path
+                      - per_page
+                      - to
+                      - total
+                required:
+                  - data
+                  - links
+                  - meta
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        default:
+          $ref: '#/components/responses/Error'
+      description: 'Staff permission: `receipts.review`.'
+      security:
+        -
+          clerk: []
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+  '/v1/admin/receipts/{receipt}':
+    get:
+      operationId: v1.admin.receipts.show
+      tags:
+        - 'Admin: Receipt'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: receipt
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ReceiptResource'
+                required:
+                  - data
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'One receipt with its order'
+      description: 'Staff permission: `receipts.review`.'
+      security:
+        -
+          clerk: []
+  '/v1/admin/receipts/{receipt}/approve':
+    post:
+      operationId: v1.admin.receipts.approve
+      tags:
+        - 'Admin: Receipt'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: receipt
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ReceiptResource'
+                required:
+                  - data
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'Confirm that the money arrived'
+      description: |-
+        Confirms the order and deducts its pieces. 409 `insufficient_stock` when a piece is missing: restock it or reject. 409 `receipt_already_reviewed` when someone decided first.
+
+        Staff permission: `receipts.review`.
+      security:
+        -
+          clerk: []
+  '/v1/admin/receipts/{receipt}/file':
+    get:
+      operationId: v1.admin.receipts.file
+      tags:
+        - 'Admin: Receipt'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: receipt
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 'The file'
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'The receipt file'
+      description: |-
+        Send the bearer token and show the result as a blob; a plain `<img src>` has no token.
+
+        Staff permission: `receipts.review`.
+      security:
+        -
+          clerk: []
+  '/v1/admin/receipts/{receipt}/reject':
+    post:
+      operationId: v1.admin.receipts.reject
+      tags:
+        - 'Admin: Receipt'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: receipt
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectReceiptRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/ReceiptResource'
+                required:
+                  - data
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'Reject the receipt'
+      description: |-
+        The customer sees `reason`. With `allow_reupload` the order waits for a clearer receipt instead of ending; this works once per order (409 `receipt_reupload_used`).
+
+        Staff permission: `receipts.review`.
+      security:
+        -
+          clerk: []
   /v1/admin/regions:
     get:
       operationId: v1.admin.regions.index
@@ -3817,7 +4121,8 @@ paths:
         - GCC: send the customer to `payment_url` (Stripe). The pieces are held until `expires_at`, about 30 minutes,
           and the cart stays until the payment succeeds. A new order cancels the customer's previous unpaid one.
           On 503 `payment_unavailable` the order exists without a page: retry with the same key.
-        - Syria: the cart is emptied, and the receipt must be uploaded before `expires_at`.
+        - Syria: the cart is emptied. Show `sham_cash` with the amount, and upload the receipt before `expires_at`.
+          503 `payment_unavailable` means the store has not set its Sham Cash account; no order is created.
 
         On 409 `cart_changed`, `total_changed` or `insufficient_stock`: reload the cart, ask for a new quote and let
         the customer confirm again.
@@ -4162,6 +4467,138 @@ paths:
           $ref: '#/components/parameters/Market'
         -
           $ref: '#/components/parameters/Region'
+  '/v1/store/orders/{number}':
+    get:
+      operationId: v1.store.orders.show
+      tags:
+        - 'Store: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          $ref: '#/components/parameters/Market'
+        -
+          $ref: '#/components/parameters/Region'
+        -
+          name: number
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'One order of the customer'
+      description: '`sham_cash` holds the transfer instructions while a receipt can be uploaded. When `is_available` is false a piece was sold meanwhile: warn the customer before they transfer.'
+      security:
+        -
+          clerk: []
+  '/v1/store/orders/{number}/receipt':
+    get:
+      operationId: v1.store.orders.receipt.show
+      summary: "The customer's latest receipt file"
+      tags:
+        - 'Store: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          $ref: '#/components/parameters/Market'
+        -
+          $ref: '#/components/parameters/Region'
+        -
+          name: number
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 'The file'
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        default:
+          $ref: '#/components/responses/Error'
+      description: 'Send the bearer token and show the result as a blob; a plain `<img src>` has no token.'
+      security:
+        -
+          clerk: []
+    post:
+      operationId: v1.store.orders.receipt.store
+      tags:
+        - 'Store: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          $ref: '#/components/parameters/Market'
+        -
+          $ref: '#/components/parameters/Region'
+        -
+          name: number
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadReceiptRequest'
+      responses:
+        '200':
+          description: 'Receipt received'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '409':
+          description: 'The deadline passed (`receipt_deadline_passed`) or the order does not wait for a receipt (`invalid_transition`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'Upload the Sham Cash receipt'
+      description: '`multipart/form-data` with a JPG, PNG or PDF up to 5 MB. The order moves to `pending_receipt_review`. When a reviewer asks for a clearer image the order returns to `pending_payment` with `receipt.rejection_reason` and a new `expires_at`.'
+      security:
+        -
+          clerk: []
   /v1/store/products:
     get:
       operationId: v1.store.products.index
@@ -6102,10 +6539,13 @@ components:
         - payment_method
         - currency
         - summary
+        - total_usd_cents
         - coupon_code
         - items
         - address
         - payment_url
+        - sham_cash
+        - receipt
         - expires_at
         - created_at
       properties:
@@ -6162,6 +6602,9 @@ components:
               type: integer
             total:
               type: integer
+        total_usd_cents:
+          type: integer
+          description: 'The same total in US dollar cents'
         coupon_code:
           type:
             - string
@@ -6264,6 +6707,70 @@ components:
             - string
             - 'null'
           description: 'Stripe page of an unpaid GCC order'
+        sham_cash:
+          description: 'How to transfer the money; null when no receipt can be uploaded'
+          anyOf:
+            -
+              type: object
+              required:
+                - account_number
+                - account_holder
+                - instructions
+                - is_available
+              properties:
+                account_number:
+                  type:
+                    - string
+                    - 'null'
+                account_holder:
+                  type:
+                    - string
+                    - 'null'
+                instructions:
+                  type:
+                    - string
+                    - 'null'
+                  description: 'In the requested language'
+                is_available:
+                  type: boolean
+                  description: 'False when a piece was sold meanwhile'
+            -
+              type: 'null'
+        receipt:
+          description: 'The latest Sham Cash receipt'
+          anyOf:
+            -
+              type: object
+              required:
+                - status
+                - rejection_reason
+                - transaction_number
+                - note
+                - uploaded_at
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - under_review
+                    - approved
+                    - rejected
+                rejection_reason:
+                  type:
+                    - string
+                    - 'null'
+                transaction_number:
+                  type:
+                    - string
+                    - 'null'
+                note:
+                  type:
+                    - string
+                    - 'null'
+                uploaded_at:
+                  type: string
+                  format: date-time
+            -
+              type: 'null'
         expires_at:
           type:
             - string
@@ -6911,6 +7418,141 @@ components:
             - string
             - 'null'
           maxLength: 10
+    ReceiptResource:
+      type: object
+      properties:
+        id:
+          type: integer
+        status:
+          anyOf:
+            -
+              $ref: '#/components/schemas/ReceiptStatus'
+            -
+              type: 'null'
+        amount:
+          type: integer
+          description: 'In the minor unit of `currency`'
+        currency:
+          type: object
+          properties:
+            code:
+              type: string
+            decimals:
+              type: integer
+          required:
+            - code
+            - decimals
+        amount_usd_cents:
+          type: integer
+        transaction_number:
+          type:
+            - string
+            - 'null'
+        customer_note:
+          type:
+            - string
+            - 'null'
+        mime:
+          type:
+            - string
+            - 'null'
+        uploaded_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        is_stock_held:
+          type:
+            - boolean
+            - 'null'
+          description: 'False when a piece was sold before the upload; approving then needs new stock. Null after the review'
+        can_request_new_receipt:
+          type: boolean
+        rejection_reason:
+          type:
+            - string
+            - 'null'
+        reviewer:
+          type:
+            - object
+            - 'null'
+          properties:
+            id:
+              type: integer
+            name:
+              type: string
+          required:
+            - id
+            - name
+        reviewed_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        order:
+          type: object
+          required:
+            - number
+            - status
+            - customer_name
+            - customer_phone
+            - created_at
+            - items
+          properties:
+            number:
+              type: string
+              example: SY-10235
+            status:
+              $ref: '#/components/schemas/OrderStatus'
+            customer_name:
+              type: string
+            customer_phone:
+              type: string
+            created_at:
+              type: string
+              format: date-time
+            items:
+              type: array
+              items:
+                type: object
+                required:
+                  - sku
+                  - name_ar
+                  - name_en
+                  - quantity
+                properties:
+                  sku:
+                    type: string
+                  name_ar:
+                    type: string
+                  name_en:
+                    type: string
+                  quantity:
+                    type: integer
+      required:
+        - id
+        - status
+        - amount
+        - currency
+        - amount_usd_cents
+        - transaction_number
+        - customer_note
+        - mime
+        - uploaded_at
+        - is_stock_held
+        - can_request_new_receipt
+        - rejection_reason
+        - reviewer
+        - reviewed_at
+        - order
+    ReceiptStatus:
+      type: string
+      description: |
+        The review state of an uploaded Sham Cash receipt (UC-06).
+      enum:
+        - under_review
+        - approved
+        - rejected
     RegionResource:
       type: object
       properties:
@@ -6952,6 +7594,19 @@ components:
       enum:
         - country
         - governorate
+    RejectReceiptRequest:
+      type: object
+      description: |-
+        The reason is shown to the customer (FR-SC-06). allow_reupload asks for a clearer image instead of ending the
+        order (FR-SC-08).
+      properties:
+        reason:
+          type: string
+          maxLength: 500
+        allow_reupload:
+          type: boolean
+      required:
+        - reason
     ReorderProductImagesRequest:
       type: object
       description: "The drag-and-drop order of a product's images (FR-CAT-10): every image id, in display order."
@@ -7985,6 +8640,27 @@ components:
           type: integer
           minimum: 0
           maximum: 10000
+    UploadReceiptRequest:
+      type: object
+      description: 'A Sham Cash receipt: JPG, PNG or PDF up to 5 MB, with an optional transaction number and note (FR-SC-03).'
+      properties:
+        receipt:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          description: 'Maximum file size: 5120 kilobytes.'
+        transaction_number:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+        note:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
+      required:
+        - receipt
     UserResource:
       type: object
       properties:

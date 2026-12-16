@@ -44,7 +44,17 @@ class OrderFactory extends Factory
             'customer_name' => fake()->name(),
             'customer_email' => fake()->safeEmail(),
             'customer_phone' => '+97150'.fake()->numerify('#######'),
-            'shipping_address' => ['recipient_name' => fake()->name(), 'city' => fake()->city()],
+            'shipping_address' => [
+                'region' => ['code' => 'AE', 'name_ar' => 'الإمارات', 'name_en' => 'United Arab Emirates'],
+                'recipient_name' => fake()->name(),
+                'phone' => '+97150'.fake()->numerify('#######'),
+                'city' => fake()->city(),
+                'area' => fake()->streetName(),
+                'street' => fake()->streetAddress(),
+                'building' => fake()->buildingNumber(),
+                'address_details' => null,
+                'notes' => null,
+            ],
             'locale' => 'ar',
         ];
     }

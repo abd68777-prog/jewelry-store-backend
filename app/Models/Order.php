@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
+use App\Enums\ReceiptStatus;
 use App\Enums\StockState;
 use Database\Factories\OrderFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -52,6 +53,7 @@ class Order extends Model
             'total_usd_cents' => 'integer',
             'shipping_address' => 'array',
             'expires_at' => 'datetime',
+            'receipt_reminder_sent_at' => 'datetime',
             'confirmed_at' => 'datetime',
         ];
     }
@@ -165,6 +167,32 @@ class Order extends Model
             $this->status->allowedTransitions(),
             fn (OrderStatus $next): bool => $this->status !== OrderStatus::PendingPayment || $next !== $excluded,
         ));
+    }
+
+    /**
+     * Whether the customer can upload a Sham Cash receipt now (FR-SC-04).
+     */
+    public function canUploadReceipt(): bool
+    {
+        return $this->payment_method === PaymentMethod::ShamCash
+            && $this->status === OrderStatus::PendingPayment
+            && $this->expires_at?->isFuture() === true;
+    }
+
+    /**
+     * A clearer receipt can be requested once per order (FR-SC-08).
+     */
+    public function canAskForNewReceipt(): bool
+    {
+        return $this->payments->every(fn (Payment $payment): bool => $payment->receiptStatus() !== ReceiptStatus::Rejected);
+    }
+
+    /**
+     * The total as text for messages, e.g. "1,500,000 SYP".
+     */
+    public function formattedTotal(): string
+    {
+        return number_format($this->total / 10 ** $this->currency_decimals, $this->currency_decimals).' '.$this->currency;
     }
 
     /**

@@ -157,6 +157,9 @@ return [
         'free_shipping_threshold_cents' => 'حد الشحن المجاني',
         'whatsapp_number' => 'رقم واتساب',
         'quantity' => 'الكمية',
+        'receipt' => 'الوصل',
+        'transaction_number' => 'رقم العملية',
+        'note' => 'الملاحظة',
         'code' => 'الكود',
     ],
 
