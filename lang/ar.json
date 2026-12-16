@@ -67,5 +67,19 @@
     "The end date must be after the start date.": "يجب أن يكون تاريخ النهاية بعد تاريخ البداية.",
     "This email belongs to another account. Verify your email, then sign in again.": "هذا البريد مرتبط بحساب آخر. أكّد بريدك ثم سجّل الدخول من جديد.",
     "Sign-in is temporarily unavailable. Please try again shortly.": "تسجيل الدخول غير متاح مؤقتاً. حاول بعد قليل.",
-    "Your session ended after a period of inactivity. Please sign in again.": "انتهت جلستك بسبب عدم النشاط. سجّل الدخول من جديد."
+    "Your session ended after a period of inactivity. Please sign in again.": "انتهت جلستك بسبب عدم النشاط. سجّل الدخول من جديد.",
+    "The check failed.": "فشل الفحص.",
+    "Could not be checked because the database or cache is down.": "تعذّر الفحص لأن قاعدة البيانات أو الكاش متوقفة.",
+    "The database is slow to respond.": "قاعدة البيانات بطيئة الاستجابة.",
+    "The database is close to its connection limit.": "عدد اتصالات قاعدة البيانات يقترب من الحد الأقصى.",
+    "The cache does not keep values.": "الكاش لا يحفظ القيم.",
+    "Files cannot be saved.": "تعذّر حفظ الملفات.",
+    "The disk is almost full.": "القرص شبه ممتلئ.",
+    "The disk is filling up.": "مساحة القرص تتناقص.",
+    "Jobs are waiting too long; the queue worker may be stopped.": "المهام تنتظر وقتاً طويلاً؛ قد يكون عامل الطابور متوقفاً.",
+    "Some jobs failed in the last 24 hours.": "فشلت بعض المهام خلال آخر 24 ساعة.",
+    "Scheduled tasks are not running.": "المهام المجدولة لا تعمل.",
+    "Database migrations have not been run.": "توجد تحديثات لقاعدة البيانات لم تُنفّذ.",
+    "The sign-in service (Clerk) cannot be reached.": "تعذّر الوصول إلى خدمة تسجيل الدخول (Clerk).",
+    "The server is low on memory.": "ذاكرة الخادم منخفضة."
 }

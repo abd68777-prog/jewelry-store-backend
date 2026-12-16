@@ -48,6 +48,11 @@ return [
         'staff_invitation_redirect_url' => env('CLERK_STAFF_INVITATION_REDIRECT_URL'),
     ],
 
+    'health' => [
+        // Bearer token of the monitoring bot for GET /api/v1/health.
+        'token' => env('HEALTH_TOKEN'),
+    ],
+
     'geoip' => [
         // Header carrying the visitor's ISO country code, set by the CDN/proxy (Cloudflare: CF-IPCountry).
         'country_header' => env('GEOIP_COUNTRY_HEADER', 'CF-IPCountry'),

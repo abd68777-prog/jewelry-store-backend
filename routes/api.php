@@ -7,15 +7,20 @@ use App\Http\Controllers\Api\V1\CartController;
 use App\Http\Controllers\Api\V1\CatalogController;
 use App\Http\Controllers\Api\V1\CheckoutController;
 use App\Http\Controllers\Api\V1\ClerkWebhookController;
+use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\MarketController;
 use App\Http\Controllers\Api\V1\ProductController;
 use App\Http\Controllers\Api\V1\ProfileController;
 use App\Http\Controllers\Api\V1\SearchController;
 use App\Http\Controllers\Api\V1\WishlistController;
+use App\Http\Middleware\ResolveMarket;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->name('v1.')->group(function () {
     Route::post('/webhooks/clerk', ClerkWebhookController::class)->name('webhooks.clerk')->withoutMiddleware('throttle:api');
+
+    // Must answer while the database is down, so it skips the middleware that reads it.
+    Route::get('/health', HealthController::class)->name('health')->withoutMiddleware(['throttle:api', ResolveMarket::class]);
 
     /*
     | Storefront (customers and guests)
