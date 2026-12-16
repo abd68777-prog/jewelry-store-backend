@@ -20,6 +20,7 @@ use App\Services\Orders\OrderStateMachine;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\FakesStripe;
 use Tests\TestCase;
 
 /**
@@ -27,7 +28,7 @@ use Tests\TestCase;
  */
 class CheckoutApiTest extends TestCase
 {
-    use RefreshDatabase;
+    use FakesStripe, RefreshDatabase;
 
     private Market $gcc;
 
@@ -48,6 +49,7 @@ class CheckoutApiTest extends TestCase
         $this->emirates = Region::factory()->for($this->gcc)->for(Currency::factory()->aed())->create(['code' => 'AE', 'shipping_fee_cents' => 1000]);
         $this->damascus = Region::factory()->for($this->syria)->for(Currency::factory()->syp())->create(['code' => 'SY-DI', 'shipping_fee_cents' => 500]);
         $this->customer = $this->actingAsCustomer();
+        $this->fakeStripe();
     }
 
     public function test_a_gulf_order_freezes_prices_holds_stock_and_keeps_the_cart(): void
@@ -68,7 +70,7 @@ class CheckoutApiTest extends TestCase
         $this->assertSame([21000, 20000, 1000], [$order->total_usd_cents, $order->subtotal_usd_cents, $order->shipping_usd_cents]);
         $this->assertSame(10000, $order->items->sole()->unit_price_usd_cents);
         $this->assertNotSame('Renamed', $order->items->sole()->name_en);
-        $this->assertEqualsWithDelta(30, now()->diffInMinutes($order->expires_at), 1);
+        $this->assertEqualsWithDelta(31, now()->diffInMinutes($order->expires_at), 1);
         $this->assertStock($variant, $this->gcc, 5, 2);
         $this->assertSame(1, Cart::sole()->items()->count());
         $this->assertSame(OrderStatus::PendingPayment, $order->statusLogs->sole()->to_status);

@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Services\Cart\CartPricer;
 use App\Services\Cart\CartService;
 use App\Services\Orders\CheckoutService;
+use App\Services\Payments\StripeCheckout;
 use App\Services\StorefrontViewer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
@@ -55,7 +56,7 @@ class CheckoutController extends Controller
      * Stock, prices, the coupon and the address are checked again; the order is refused when the total is not the
      * one the customer saw (FR-CHK-07).
      */
-    public function store(PlaceOrderRequest $request, CartService $carts, CartPricer $pricer, CheckoutService $checkout): JsonResponse
+    public function store(PlaceOrderRequest $request, CartService $carts, CartPricer $pricer, CheckoutService $checkout, StripeCheckout $stripeCheckout): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
@@ -63,6 +64,8 @@ class CheckoutController extends Controller
         $existing = $checkout->existing($user, $key);
 
         if ($existing !== null) {
+            $stripeCheckout->open($existing);
+
             return $this->respond($existing);
         }
 
@@ -92,6 +95,8 @@ class CheckoutController extends Controller
             throw new ApiException('total_changed', __('The total has changed. Review the new amount before ordering.'), 409, ['total' => $pricing['total']]);
         }
 
+        $stripeCheckout->cancelUnpaid($user, $cart->market_id);
+
         $order = DB::transaction(function () use ($request, $checkout, $user, $cart, $address, $pricing, $key): Order {
             $order = $checkout->place($user, $cart, $address, $pricing, $key);
 
@@ -103,14 +108,17 @@ class CheckoutController extends Controller
             return $order;
         });
 
-        return $this->respond($order);
+        $isNew = $order->wasRecentlyCreated;
+        $stripeCheckout->open($order);
+
+        return $this->respond($order, $isNew);
     }
 
-    private function respond(Order $order): JsonResponse
+    private function respond(Order $order, bool $isNew = false): JsonResponse
     {
-        return (new OrderResource($order->load(['market', 'items.product.primaryImage'])))
+        return (new OrderResource($order->load(['market', 'items.product.primaryImage', 'latestPayment'])))
             ->response()
-            ->setStatusCode($order->wasRecentlyCreated ? Response::HTTP_CREATED : Response::HTTP_OK);
+            ->setStatusCode($isNew ? Response::HTTP_CREATED : Response::HTTP_OK);
     }
 
     private function orderAddress(PlaceOrderRequest $request, User $user): Address

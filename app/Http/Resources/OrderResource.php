@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Enums\OrderStatus;
 use App\Models\Order;
 use App\Models\OrderItem;
 use Illuminate\Http\Request;
@@ -48,6 +49,7 @@ class OrderResource extends JsonResource
                 'line_total' => $item->line_total,
             ])->values(),
             'address' => $this->shipping_address,
+            'payment_url' => $this->status === OrderStatus::PendingPayment ? $this->latestPayment?->checkout_url : null,
             'expires_at' => $this->expires_at,
             'created_at' => $this->created_at,
         ];

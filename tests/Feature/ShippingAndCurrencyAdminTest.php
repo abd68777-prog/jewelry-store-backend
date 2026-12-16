@@ -52,6 +52,15 @@ class ShippingAndCurrencyAdminTest extends TestCase
             ->assertJsonValidationErrors('rate_per_usd');
     }
 
+    public function test_a_three_decimal_currency_must_round_to_amounts_stripe_accepts(): void
+    {
+        $this->actingAsAdmin();
+        $url = route('v1.admin.currencies.update', Currency::factory()->kwd()->create());
+
+        $this->withToken('token')->patchJson($url, ['rounding_multiple' => 5])->assertUnprocessable()->assertJsonValidationErrors('rounding_multiple');
+        $this->withToken('token')->patchJson($url, ['rounding_multiple' => 50])->assertOk();
+    }
+
     public function test_shipping_staff_update_a_region_fee_and_activation(): void
     {
         $this->actingAsStaff(['shipping' => 'edit']);

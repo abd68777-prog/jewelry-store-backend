@@ -22,7 +22,7 @@ use Illuminate\Support\Facades\DB;
  * copied, so later changes do not touch the order.
  *
  * - Stripe: the pieces are held for 30 minutes and the cart stays until the payment succeeds, so a customer who
- *   cancels the payment finds it again. A new order replaces the customer's previous unpaid one.
+ *   cancels the payment finds it again. StripeCheckout cancels the customer's previous unpaid order first.
  * - Sham Cash: the cart is emptied, and the pieces are held once the receipt is uploaded.
  */
 class CheckoutService
@@ -58,7 +58,7 @@ class CheckoutService
             $isStripe = $cart->market->payment_method === PaymentMethod::Stripe;
 
             if ($isStripe) {
-                $this->cancelPreviousUnpaid($user, $cart);
+                $this->assertNoOtherUnpaid($user, $cart);
             }
 
             $order = Order::create([
@@ -120,15 +120,21 @@ class CheckoutService
         }
     }
 
-    private function cancelPreviousUnpaid(User $user, Cart $cart): void
+    /**
+     * The previous unpaid order was cancelled before this point, together with its payment page. One that appeared
+     * since comes from another tab, and its page may already be open.
+     */
+    private function assertNoOtherUnpaid(User $user, Cart $cart): void
     {
-        $user->orders()
+        $exists = $user->orders()
             ->where('market_id', $cart->market_id)
             ->where('payment_method', PaymentMethod::Stripe)
             ->where('status', OrderStatus::PendingPayment)
-            ->orderBy('id')
-            ->get()
-            ->each(fn (Order $order) => $this->stateMachine->transition($order, OrderStatus::Cancelled, reason: 'Replaced by a newer order.'));
+            ->exists();
+
+        if ($exists) {
+            throw new ApiException('cart_changed', __('Your cart has changed. Review it before ordering.'), 409, ['notices' => []]);
+        }
     }
 
     private function paymentDeadline(bool $isStripe): Carbon

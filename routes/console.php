@@ -16,3 +16,8 @@ Schedule::command('model:prune', ['--model' => [Cart::class]])->daily()->without
 Schedule::call(fn () => Cache::forever(HealthChecker::SCHEDULER_HEARTBEAT_KEY, now()->getTimestamp()))
     ->everyMinute()
     ->name('health-heartbeat');
+
+/*
+| Cancels Stripe orders nobody paid, in case the webhook did not arrive (FR-PAY-07).
+*/
+Schedule::command('orders:cancel-unpaid')->everyMinute()->withoutOverlapping(10);

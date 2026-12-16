@@ -48,6 +48,15 @@ return [
         'staff_invitation_redirect_url' => env('CLERK_STAFF_INVITATION_REDIRECT_URL'),
     ],
 
+    'stripe' => [
+        // Used until the owner sets the keys in the dashboard settings.
+        'secret' => env('STRIPE_SECRET'),
+        'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
+        // Storefront pages after the payment; {order} becomes the order number.
+        'success_url' => env('STRIPE_SUCCESS_URL', 'http://localhost:3000/checkout/success?order={order}'),
+        'cancel_url' => env('STRIPE_CANCEL_URL', 'http://localhost:3000/cart?order={order}'),
+    ],
+
     'health' => [
         // Bearer token of the monitoring bot for GET /api/v1/health.
         'token' => env('HEALTH_TOKEN'),

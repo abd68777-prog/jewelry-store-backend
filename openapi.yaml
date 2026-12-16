@@ -40,7 +40,7 @@ info:
     | 403 | `forbidden`, `account_disabled` |
     | 400 order | `idempotency_key_required` |
     | 403 order | `email_not_verified` |
-    | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`) |
+    | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
     | 409 orders | `invalid_transition` (adds `status` and `allowed`) |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
@@ -49,7 +49,7 @@ info:
     | 422 cart | `cart_empty`, `region_not_served`, `variant_unavailable`, `variant_required`, `out_of_stock`, `quantity_unavailable` (the last two add `available`) |
     | 422 coupon | `coupon_not_found`, `coupon_inactive`, `coupon_not_started`, `coupon_expired`, `coupon_exhausted`, `coupon_wrong_market`, `coupon_requires_account`, `coupon_customer_limit`, `coupon_min_subtotal`, `coupon_not_applicable` |
     | 422 dashboard | `product_not_publishable`, `import_invalid`, `invalid_image`, `invalid_quantity`, `invalid_transfer`, `staff_limit_reached` |
-    | 502, 503 | `invitation_failed`, `auth_unavailable`, `currency_unavailable`, `exchange_rate_missing` |
+    | 502, 503 | `payment_unavailable`, `invitation_failed`, `auth_unavailable`, `currency_unavailable`, `exchange_rate_missing` |
 servers:
   -
     url: 'http://localhost:8000/api'
@@ -3814,8 +3814,9 @@ paths:
         Send `address_id` or a new `address`, the accepted terms, and `expected_total`: the total of the last quote.
         Repeating the request with the same `Idempotency-Key` returns the same order (200), never a second one.
 
-        - GCC: the pieces are held for 30 minutes (`expires_at`) and the cart stays until the payment succeeds.
-          A new order cancels the customer's previous unpaid one.
+        - GCC: send the customer to `payment_url` (Stripe). The pieces are held until `expires_at`, about 30 minutes,
+          and the cart stays until the payment succeeds. A new order cancels the customer's previous unpaid one.
+          On 503 `payment_unavailable` the order exists without a page: retry with the same key.
         - Syria: the cart is emptied, and the receipt must be uploaded before `expires_at`.
 
         On 409 `cart_changed`, `total_changed` or `insufficient_stock`: reload the cart, ask for a new quote and let
@@ -4797,6 +4798,28 @@ paths:
           $ref: '#/components/parameters/SvixTimestamp'
         -
           $ref: '#/components/parameters/SvixSignature'
+  /v1/webhooks/stripe:
+    post:
+      operationId: v1.webhooks.stripe
+      tags:
+        - System
+      responses:
+        '204':
+          description: Accepted
+        '400':
+          description: 'Invalid signature (`invalid_signature`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'Receive Stripe payment events'
+      description: 'Called by Stripe only, signed with `Stripe-Signature`. Handles `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed` and `checkout.session.expired`.'
+      security: []
+      parameters:
+        -
+          $ref: '#/components/parameters/StripeSignature'
 components:
   securitySchemes:
     clerk:
@@ -4845,6 +4868,12 @@ components:
       schema:
         type: string
         pattern: '^[A-Za-z0-9_-]{8,64}$'
+    StripeSignature:
+      name: Stripe-Signature
+      in: header
+      required: true
+      schema:
+        type: string
     SvixId:
       name: svix-id
       in: header
@@ -6076,6 +6105,7 @@ components:
         - coupon_code
         - items
         - address
+        - payment_url
         - expires_at
         - created_at
       properties:
@@ -6229,6 +6259,11 @@ components:
               type:
                 - string
                 - 'null'
+        payment_url:
+          type:
+            - string
+            - 'null'
+          description: 'Stripe page of an unpaid GCC order'
         expires_at:
           type:
             - string

@@ -162,7 +162,7 @@ class OpenApiDocument
     {
         return match (true) {
             $name === 'v1.health' => [['monitoringToken' => []]],
-            $name === 'v1.webhooks.clerk' => [],
+            in_array($name, ['v1.webhooks.clerk', 'v1.webhooks.stripe'], true) => [],
             in_array('auth:clerk', $route->gatherMiddleware(), true) => [['clerk' => []]],
             default => [new stdClass, ['clerk' => []]],
         };
@@ -175,6 +175,7 @@ class OpenApiDocument
     {
         $headers = match (true) {
             $name === 'v1.webhooks.clerk' => ['SvixId', 'SvixTimestamp', 'SvixSignature'],
+            $name === 'v1.webhooks.stripe' => ['StripeSignature'],
             $isStore => ['AcceptLanguage', 'Market', 'Region', ...(Str::is(self::CART_ROUTES, $name) ? ['CartToken'] : []), ...($name === 'v1.store.checkout.store' ? ['IdempotencyKey'] : [])],
             default => ['AcceptLanguage'],
         };
