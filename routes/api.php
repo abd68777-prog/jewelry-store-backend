@@ -104,6 +104,16 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::delete('/coupons/{coupon}', [Admin\CouponController::class, 'destroy'])->name('coupons.destroy');
         });
 
+        Route::prefix('orders')->name('orders.')->group(function () {
+            Route::get('/', [Admin\OrderController::class, 'index'])->name('index')->can('orders.view');
+            Route::get('/{order:number}', [Admin\OrderController::class, 'show'])->name('show')->can('orders.view');
+            Route::middleware('can:orders.update-status')->group(function () {
+                Route::patch('/{order:number}/status', [Admin\OrderController::class, 'updateStatus'])->name('status.update');
+                Route::patch('/{order:number}/tracking', [Admin\OrderController::class, 'updateTracking'])->name('tracking.update');
+                Route::post('/{order:number}/notes', [Admin\OrderController::class, 'storeNote'])->name('notes.store');
+            });
+        });
+
         Route::middleware('can:receipts.review')->prefix('receipts')->name('receipts.')->group(function () {
             Route::get('/', [Admin\ReceiptController::class, 'index'])->name('index');
             Route::get('/{receipt}', [Admin\ReceiptController::class, 'show'])->name('show')->whereNumber('receipt');

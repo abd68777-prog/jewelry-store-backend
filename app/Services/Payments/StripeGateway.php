@@ -79,6 +79,14 @@ class StripeGateway
     }
 
     /**
+     * The payment's page in the Stripe dashboard (FR-PAY-09).
+     */
+    public function dashboardUrl(string $paymentIntentId): string
+    {
+        return 'https://dashboard.stripe.com/'.(str_contains($this->secretKey(), '_test_') ? 'test/' : '').'payments/'.$paymentIntentId;
+    }
+
+    /**
      * @throws ApiException invalid_signature
      */
     public function webhookEvent(string $payload, string $signature): Event
@@ -104,7 +112,7 @@ class StripeGateway
      */
     private function attempt(callable $call): mixed
     {
-        $secret = (string) ($this->settings->get('stripe.secret_key') ?? config('services.stripe.secret'));
+        $secret = $this->secretKey();
 
         try {
             if ($secret !== '') {
@@ -117,5 +125,10 @@ class StripeGateway
         }
 
         throw new ApiException('payment_unavailable', __('Payment is temporarily unavailable. Please try again shortly.'), 503);
+    }
+
+    private function secretKey(): string
+    {
+        return (string) ($this->settings->get('stripe.secret_key') ?? config('services.stripe.secret'));
     }
 }

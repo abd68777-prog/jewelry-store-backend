@@ -25,6 +25,9 @@ class Order extends Model
     /** The first order is number 10001, so numbers look like GCC-10234 (BR-17). */
     private const NUMBER_OFFSET = 10000;
 
+    /** Statuses the dashboard sets by hand. The others follow a payment, a receipt review or a return. */
+    public const MANUAL_STATUSES = [OrderStatus::Processing, OrderStatus::Shipped, OrderStatus::Delivered, OrderStatus::Cancelled];
+
     /**
      * @var list<string>
      */
@@ -43,6 +46,7 @@ class Order extends Model
             'payment_method' => PaymentMethod::class,
             'stock_state' => StockState::class,
             'currency_decimals' => 'integer',
+            'rate_per_usd' => 'decimal:8',
             'subtotal' => 'integer',
             'discount' => 'integer',
             'shipping' => 'integer',
@@ -167,6 +171,16 @@ class Order extends Model
             $this->status->allowedTransitions(),
             fn (OrderStatus $next): bool => $this->status !== OrderStatus::PendingPayment || $next !== $excluded,
         ));
+    }
+
+    /**
+     * The next statuses staff can choose now.
+     *
+     * @return list<OrderStatus>
+     */
+    public function manualTransitions(): array
+    {
+        return array_values(array_filter($this->allowedTransitions(), fn (OrderStatus $next): bool => in_array($next, self::MANUAL_STATUSES, true)));
     }
 
     /**

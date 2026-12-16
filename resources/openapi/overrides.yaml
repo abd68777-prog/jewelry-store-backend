@@ -41,7 +41,7 @@ info:
     | 403 order | `email_not_verified` |
     | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
-    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used` |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` (adds `status`) |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
     | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
     | 400 (headers) | `invalid_market`, `invalid_region` |
@@ -322,6 +322,18 @@ operations:
   v1.admin.inventory.movements: { summary: Stock movement log }
   v1.admin.inventory.low-stock: { summary: Variants at or below their stock threshold }
   v1.admin.inventory.export: { summary: Download the stock report (xlsx or csv) }
+  v1.admin.orders.index:
+    summary: List orders, newest first
+    description: '`q` searches the order number, the customer name and the phone.'
+  v1.admin.orders.show: { summary: 'One order with its payments, history and notes' }
+  v1.admin.orders.status.update:
+    summary: Change an order's status
+    description: >-
+      Only to one of `allowed_statuses` (409 `invalid_transition` otherwise). Orders are confirmed by a payment or a
+      receipt review, never here. Cancelling needs `reason`, which the customer sees, and returns the pieces to
+      stock; it does not refund the money. 409 `payment_processing` when the customer paid at the same moment.
+  v1.admin.orders.tracking.update: { summary: Correct the tracking details of a shipped order }
+  v1.admin.orders.notes.store: { summary: Add an internal note }
   v1.admin.receipts.index: { summary: 'Sham Cash receipts waiting for review, oldest first' }
   v1.admin.receipts.show: { summary: One receipt with its order }
   v1.admin.receipts.file:
@@ -694,7 +706,7 @@ schemas:
             price_type: { type: string, enum: [retail, wholesale] }
             unit_price: { type: integer }
             line_total: { type: integer }
-      address:
+      address: &orderAddress
         type: object
         required: [region, recipient_name, phone, city, area, street, building, address_details, notes]
         properties:
@@ -805,6 +817,68 @@ properties:
           quantity: { type: integer }
           reserved: { type: integer }
           available: { type: integer }
+  AdminOrderResource:
+    allowed_statuses: { type: array, description: What staff can change the status to now, items: { $ref: '#/components/schemas/OrderStatus' } }
+    address: *orderAddress
+    items:
+      type: array
+      items:
+        type: object
+        required: [id, product_id, sku, name_ar, name_en, metal, size, image, quantity, price_type, unit_price, line_total]
+        properties:
+          id: { type: integer }
+          product_id: { type: integer }
+          sku: { type: string }
+          name_ar: { type: string }
+          name_en: { type: string }
+          metal: { $ref: '#/components/schemas/OrderOption' }
+          size: { $ref: '#/components/schemas/OrderOption' }
+          image: { anyOf: [{ $ref: '#/components/schemas/ImageUrls' }, { type: 'null' }] }
+          quantity: { type: integer }
+          price_type: { type: string, enum: [retail, wholesale] }
+          unit_price: { type: integer }
+          line_total: { type: integer }
+    payments:
+      type: array
+      items:
+        type: object
+        required: [id, method, status, amount, currency, stripe_payment_intent_id, stripe_url, receipt_status, paid_at, created_at]
+        properties:
+          id: { type: integer, description: Also the receipt id in `/admin/receipts` when `receipt_status` is set }
+          method: { $ref: '#/components/schemas/PaymentMethod' }
+          status: { $ref: '#/components/schemas/PaymentStatus' }
+          amount: { type: integer }
+          currency: { type: string }
+          stripe_payment_intent_id: { type: [string, 'null'] }
+          stripe_url: { type: [string, 'null'], description: The payment in the Stripe dashboard }
+          receipt_status: { type: [string, 'null'], enum: [under_review, approved, rejected, null] }
+          paid_at: { type: [string, 'null'], format: date-time }
+          created_at: { type: string, format: date-time }
+    status_history:
+      type: array
+      items:
+        type: object
+        required: [from, to, reason, user, created_at]
+        properties:
+          from: { anyOf: [{ $ref: '#/components/schemas/OrderStatus' }, { type: 'null' }] }
+          to: { $ref: '#/components/schemas/OrderStatus' }
+          reason: { type: [string, 'null'] }
+          user: &orderActor
+            description: Null for the system and Stripe
+            anyOf:
+              - { type: object, required: [id, name], properties: { id: { type: integer }, name: { type: string } } }
+              - { type: 'null' }
+          created_at: { type: string, format: date-time }
+    notes:
+      type: array
+      items:
+        type: object
+        required: [id, body, user, created_at]
+        properties:
+          id: { type: integer }
+          body: { type: string }
+          user: *orderActor
+          created_at: { type: string, format: date-time }
   ReceiptResource:
     amount: { type: integer, description: In the minor unit of `currency` }
     is_stock_held: { type: [boolean, 'null'], description: False when a piece was sold before the upload; approving then needs new stock. Null after the review }

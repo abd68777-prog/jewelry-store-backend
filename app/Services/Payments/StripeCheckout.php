@@ -76,12 +76,25 @@ class StripeCheckout
             ->get();
 
         foreach ($orders as $order) {
-            if ($this->close($order)?->status === Session::STATUS_COMPLETE) {
-                throw new ApiException('payment_processing', __('Your previous order was just paid. Check it before ordering again.'), 409, ['number' => $order->number]);
-            }
-
-            $this->stateMachine->transition($order, OrderStatus::Cancelled, reason: 'Replaced by a newer order.');
+            $this->cancel($order, null, 'Replaced by a newer order.');
         }
+    }
+
+    /**
+     * Cancel an order. The payment page of an unpaid one is closed first, so a cancelled order can never be paid; if
+     * it was paid in the meantime it is confirmed instead and the caller decides again.
+     *
+     * @throws ApiException payment_processing, payment_unavailable, invalid_transition
+     */
+    public function cancel(Order $order, ?User $actor, ?string $reason): void
+    {
+        $isOpen = $order->payment_method === PaymentMethod::Stripe && $order->status === OrderStatus::PendingPayment;
+
+        if ($isOpen && $this->close($order)?->status === Session::STATUS_COMPLETE) {
+            throw new ApiException('payment_processing', __('Order :number was just paid. Check it before continuing.', ['number' => $order->number]), 409, ['number' => $order->number]);
+        }
+
+        $this->stateMachine->transition($order, OrderStatus::Cancelled, $actor, $reason);
     }
 
     /**

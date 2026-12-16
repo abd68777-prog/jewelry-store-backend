@@ -42,7 +42,7 @@ info:
     | 403 order | `email_not_verified` |
     | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`), `payment_processing` (adds `number` of the order that was just paid) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
-    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used` |
+    | 409 orders | `invalid_transition` (adds `status` and `allowed`), `receipt_deadline_passed`, `receipt_already_reviewed` (adds `status`, `reviewer` and `reviewed_at`), `receipt_reupload_used`, `order_not_shipped` (adds `status`) |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
     | 409 | `email_in_use`, `category_in_use`, `coupon_in_use`, `option_value_in_use`, `insufficient_stock` (adds `items`), `reservation_missing` |
     | 400 (headers) | `invalid_market`, `invalid_region` |
@@ -78,6 +78,9 @@ tags:
     description: 'Dashboard for the admin and staff'
   -
     name: 'Admin: OptionValue'
+    description: 'Dashboard for the admin and staff'
+  -
+    name: 'Admin: Order'
     description: 'Dashboard for the admin and staff'
   -
     name: 'Admin: Product'
@@ -1656,6 +1659,368 @@ paths:
         default:
           $ref: '#/components/responses/Error'
       description: 'Staff permission: `settings.manage`.'
+      security:
+        -
+          clerk: []
+  /v1/admin/orders:
+    get:
+      operationId: v1.admin.orders.index
+      summary: 'List orders, newest first'
+      tags:
+        - 'Admin: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: q
+          in: query
+          schema:
+            type:
+              - string
+              - 'null'
+            maxLength: 100
+        -
+          name: market
+          in: query
+          schema:
+            $ref: '#/components/schemas/MarketCode'
+        -
+          name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        -
+          name: payment_status
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentStatus'
+        -
+          name: payment_method
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentMethod'
+        -
+          name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        -
+          name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/OrderSummaryResource'
+                  links:
+                    type: object
+                    properties:
+                      first:
+                        type:
+                          - string
+                          - 'null'
+                      last:
+                        type:
+                          - string
+                          - 'null'
+                      prev:
+                        type:
+                          - string
+                          - 'null'
+                      next:
+                        type:
+                          - string
+                          - 'null'
+                    required:
+                      - first
+                      - last
+                      - prev
+                      - next
+                  meta:
+                    type: object
+                    properties:
+                      current_page:
+                        type: integer
+                        minimum: 1
+                      from:
+                        type:
+                          - integer
+                          - 'null'
+                        minimum: 1
+                      last_page:
+                        type: integer
+                        minimum: 1
+                      links:
+                        type: array
+                        description: 'Generated paginator links.'
+                        items:
+                          type: object
+                          properties:
+                            url:
+                              type:
+                                - string
+                                - 'null'
+                            label:
+                              type: string
+                            active:
+                              type: boolean
+                            page:
+                              type:
+                                - integer
+                                - 'null'
+                          required:
+                            - url
+                            - label
+                            - active
+                      path:
+                        type:
+                          - string
+                          - 'null'
+                        description: 'Base path for paginator generated URLs.'
+                      per_page:
+                        type: integer
+                        description: 'Number of items shown per page.'
+                        minimum: 0
+                      to:
+                        type:
+                          - integer
+                          - 'null'
+                        description: 'Number of the last item in the slice.'
+                        minimum: 1
+                      total:
+                        type: integer
+                        description: 'Total number of items being paginated.'
+                        minimum: 0
+                    required:
+                      - current_page
+                      - from
+                      - last_page
+                      - links
+                      - path
+                      - per_page
+                      - to
+                      - total
+                required:
+                  - data
+                  - links
+                  - meta
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        default:
+          $ref: '#/components/responses/Error'
+      description: |-
+        `q` searches the order number, the customer name and the phone.
+
+        Staff permission: `orders.view`.
+      security:
+        -
+          clerk: []
+  '/v1/admin/orders/{order}':
+    get:
+      operationId: v1.admin.orders.show
+      tags:
+        - 'Admin: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: order
+          in: path
+          required: true
+          description: 'The order number'
+          schema:
+            type:
+              - string
+              - 'null'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminOrderResource'
+                required:
+                  - data
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'One order with its payments, history and notes'
+      description: 'Staff permission: `orders.view`.'
+      security:
+        -
+          clerk: []
+  '/v1/admin/orders/{order}/notes':
+    post:
+      operationId: v1.admin.orders.notes.store
+      tags:
+        - 'Admin: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: order
+          in: path
+          required: true
+          description: 'The order number'
+          schema:
+            type:
+              - string
+              - 'null'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreOrderNoteRequest'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminOrderResource'
+                required:
+                  - data
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: 'Add an internal note'
+      description: 'Staff permission: `orders.update-status`.'
+      security:
+        -
+          clerk: []
+  '/v1/admin/orders/{order}/status':
+    patch:
+      operationId: v1.admin.orders.status.update
+      tags:
+        - 'Admin: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: order
+          in: path
+          required: true
+          description: 'The order number'
+          schema:
+            type:
+              - string
+              - 'null'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeOrderStatusRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminOrderResource'
+                required:
+                  - data
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        default:
+          $ref: '#/components/responses/Error'
+      summary: "Change an order's status"
+      description: |-
+        Only to one of `allowed_statuses` (409 `invalid_transition` otherwise). Orders are confirmed by a payment or a receipt review, never here. Cancelling needs `reason`, which the customer sees, and returns the pieces to stock; it does not refund the money. 409 `payment_processing` when the customer paid at the same moment.
+
+        Staff permission: `orders.update-status`.
+      security:
+        -
+          clerk: []
+  '/v1/admin/orders/{order}/tracking':
+    patch:
+      operationId: v1.admin.orders.tracking.update
+      summary: 'Correct the tracking details of a shipped order'
+      tags:
+        - 'Admin: Order'
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          name: order
+          in: path
+          required: true
+          description: 'The order number'
+          schema:
+            type:
+              - string
+              - 'null'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTrackingRequest'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AdminOrderResource'
+                required:
+                  - data
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '403':
+          $ref: '#/components/responses/AuthorizationException'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        default:
+          $ref: '#/components/responses/Error'
+      description: 'Staff permission: `orders.update-status`.'
       security:
         -
           clerk: []
@@ -5702,6 +6067,377 @@ components:
         - free_shipping_threshold_cents
         - whatsapp_number
         - is_default
+    AdminOrderResource:
+      type: object
+      properties:
+        number:
+          type:
+            - string
+            - 'null'
+        market:
+          $ref: '#/components/schemas/MarketCode'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        allowed_statuses:
+          type: array
+          description: 'What staff can change the status to now'
+          items:
+            $ref: '#/components/schemas/OrderStatus'
+        payment_status:
+          $ref: '#/components/schemas/PaymentStatus'
+        payment_method:
+          $ref: '#/components/schemas/PaymentMethod'
+        customer:
+          type: object
+          properties:
+            id:
+              type: integer
+            type:
+              $ref: '#/components/schemas/CustomerType'
+            name:
+              type: string
+            email:
+              type: string
+            phone:
+              type: string
+            locale:
+              type: string
+          required:
+            - id
+            - type
+            - name
+            - email
+            - phone
+            - locale
+        address:
+          type: object
+          required:
+            - region
+            - recipient_name
+            - phone
+            - city
+            - area
+            - street
+            - building
+            - address_details
+            - notes
+          properties:
+            region:
+              type: object
+              required:
+                - code
+                - name_ar
+                - name_en
+              properties:
+                code:
+                  type: string
+                name_ar:
+                  type: string
+                name_en:
+                  type: string
+            recipient_name:
+              type: string
+            phone:
+              type: string
+            city:
+              type: string
+            area:
+              type: string
+            street:
+              type:
+                - string
+                - 'null'
+            building:
+              type:
+                - string
+                - 'null'
+            address_details:
+              type:
+                - string
+                - 'null'
+            notes:
+              type:
+                - string
+                - 'null'
+        currency:
+          type: object
+          properties:
+            code:
+              type: string
+            decimals:
+              type: integer
+            rate_per_usd:
+              type: string
+          required:
+            - code
+            - decimals
+            - rate_per_usd
+        summary:
+          type: object
+          properties:
+            subtotal:
+              type: integer
+            discount:
+              type: integer
+            shipping:
+              type: integer
+            total:
+              type: integer
+          required:
+            - subtotal
+            - discount
+            - shipping
+            - total
+        summary_usd_cents:
+          type: object
+          properties:
+            subtotal:
+              type: integer
+            discount:
+              type: integer
+            shipping:
+              type: integer
+            total:
+              type: integer
+          required:
+            - subtotal
+            - discount
+            - shipping
+            - total
+        coupon_code:
+          type:
+            - string
+            - 'null'
+        items:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - product_id
+              - sku
+              - name_ar
+              - name_en
+              - metal
+              - size
+              - image
+              - quantity
+              - price_type
+              - unit_price
+              - line_total
+            properties:
+              id:
+                type: integer
+              product_id:
+                type: integer
+              sku:
+                type: string
+              name_ar:
+                type: string
+              name_en:
+                type: string
+              metal:
+                $ref: '#/components/schemas/OrderOption'
+              size:
+                $ref: '#/components/schemas/OrderOption'
+              image:
+                anyOf:
+                  -
+                    $ref: '#/components/schemas/ImageUrls'
+                  -
+                    type: 'null'
+              quantity:
+                type: integer
+              price_type:
+                type: string
+                enum:
+                  - retail
+                  - wholesale
+              unit_price:
+                type: integer
+              line_total:
+                type: integer
+        payments:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - method
+              - status
+              - amount
+              - currency
+              - stripe_payment_intent_id
+              - stripe_url
+              - receipt_status
+              - paid_at
+              - created_at
+            properties:
+              id:
+                type: integer
+                description: 'Also the receipt id in `/admin/receipts` when `receipt_status` is set'
+              method:
+                $ref: '#/components/schemas/PaymentMethod'
+              status:
+                $ref: '#/components/schemas/PaymentStatus'
+              amount:
+                type: integer
+              currency:
+                type: string
+              stripe_payment_intent_id:
+                type:
+                  - string
+                  - 'null'
+              stripe_url:
+                type:
+                  - string
+                  - 'null'
+                description: 'The payment in the Stripe dashboard'
+              receipt_status:
+                type:
+                  - string
+                  - 'null'
+                enum:
+                  - under_review
+                  - approved
+                  - rejected
+                  - null
+              paid_at:
+                type:
+                  - string
+                  - 'null'
+                format: date-time
+              created_at:
+                type: string
+                format: date-time
+        tracking:
+          type: object
+          properties:
+            carrier:
+              type:
+                - string
+                - 'null'
+            number:
+              type:
+                - string
+                - 'null'
+            url:
+              type:
+                - string
+                - 'null'
+          required:
+            - carrier
+            - number
+            - url
+        status_history:
+          type: array
+          items:
+            type: object
+            required:
+              - from
+              - to
+              - reason
+              - user
+              - created_at
+            properties:
+              from:
+                anyOf:
+                  -
+                    $ref: '#/components/schemas/OrderStatus'
+                  -
+                    type: 'null'
+              to:
+                $ref: '#/components/schemas/OrderStatus'
+              reason:
+                type:
+                  - string
+                  - 'null'
+              user:
+                description: 'Null for the system and Stripe'
+                anyOf:
+                  -
+                    type: object
+                    required:
+                      - id
+                      - name
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                  -
+                    type: 'null'
+              created_at:
+                type: string
+                format: date-time
+        notes:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - body
+              - user
+              - created_at
+            properties:
+              id:
+                type: integer
+              body:
+                type: string
+              user:
+                description: 'Null for the system and Stripe'
+                anyOf:
+                  -
+                    type: object
+                    required:
+                      - id
+                      - name
+                    properties:
+                      id:
+                        type: integer
+                      name:
+                        type: string
+                  -
+                    type: 'null'
+              created_at:
+                type: string
+                format: date-time
+        expires_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        confirmed_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+        created_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+      required:
+        - number
+        - market
+        - status
+        - allowed_statuses
+        - payment_status
+        - payment_method
+        - customer
+        - address
+        - currency
+        - summary
+        - summary_usd_cents
+        - coupon_code
+        - items
+        - payments
+        - tracking
+        - status_history
+        - notes
+        - expires_at
+        - confirmed_at
+        - created_at
     AdminRegionResource:
       type: object
       properties:
@@ -6097,6 +6833,44 @@ components:
         - seo_title_en
         - seo_description_ar
         - seo_description_en
+    ChangeOrderStatusRequest:
+      type: object
+      description: |-
+        A manual status change (FR-ORD-03..06). Cancelling needs a reason, which the customer sees; the tracking details
+        are saved with "shipped".
+      properties:
+        status:
+          type: string
+          description: |
+            Order lifecycle of SRS §6.1. Payment state is tracked separately in PaymentStatus.
+          enum:
+            - processing
+            - shipped
+            - delivered
+            - cancelled
+        reason:
+          type:
+            - string
+            - 'null'
+          maxLength: 500
+        tracking_carrier:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+        tracking_number:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+        tracking_url:
+          type:
+            - string
+            - 'null'
+          format: uri
+          maxLength: 500
+      required:
+        - status
     CollectionResource:
       type: object
       properties:
@@ -6801,6 +7575,59 @@ components:
         - rejected
         - cancelled
         - returned
+    OrderSummaryResource:
+      type: object
+      properties:
+        number:
+          type:
+            - string
+            - 'null'
+        market:
+          $ref: '#/components/schemas/MarketCode'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        payment_status:
+          $ref: '#/components/schemas/PaymentStatus'
+        payment_method:
+          $ref: '#/components/schemas/PaymentMethod'
+        customer_name:
+          type: string
+        customer_phone:
+          type: string
+        item_count:
+          type: integer
+        total:
+          type: integer
+        currency:
+          type: object
+          properties:
+            code:
+              type: string
+            decimals:
+              type: integer
+          required:
+            - code
+            - decimals
+        total_usd_cents:
+          type: integer
+        created_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+      required:
+        - number
+        - market
+        - status
+        - payment_status
+        - payment_method
+        - customer_name
+        - customer_phone
+        - item_count
+        - total
+        - currency
+        - total_usd_cents
+        - created_at
     PaymentMethod:
       type: string
       enum:
@@ -8292,6 +9119,15 @@ components:
             -
               type: array
               maxItems: 0
+    StoreOrderNoteRequest:
+      type: object
+      description: 'An internal note the customer never sees (FR-ORD-05).'
+      properties:
+        body:
+          type: string
+          maxLength: 2000
+      required:
+        - body
     StoreProductImagesRequest:
       type: object
       description: 'Multi-upload of product images: JPG/PNG/WebP up to 10 MB, at most 10 per product (FR-CAT-10, FR-CAT-12..14).'
@@ -8621,6 +9457,26 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/UserStatus'
+    UpdateTrackingRequest:
+      type: object
+      description: 'Carrier, tracking number and link, entered by hand and all optional (FR-ORD-04).'
+      properties:
+        tracking_carrier:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+        tracking_number:
+          type:
+            - string
+            - 'null'
+          maxLength: 100
+        tracking_url:
+          type:
+            - string
+            - 'null'
+          format: uri
+          maxLength: 500
     UpdateVariantRequest:
       type: object
       description: "Edit a variant's SKU (unique, FR-CAT-08), wholesale price override, activation and order."
