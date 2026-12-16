@@ -175,7 +175,7 @@ class OpenApiDocument
     {
         $headers = match (true) {
             $name === 'v1.webhooks.clerk' => ['SvixId', 'SvixTimestamp', 'SvixSignature'],
-            $isStore => ['AcceptLanguage', 'Market', 'Region', ...(Str::is(self::CART_ROUTES, $name) ? ['CartToken'] : [])],
+            $isStore => ['AcceptLanguage', 'Market', 'Region', ...(Str::is(self::CART_ROUTES, $name) ? ['CartToken'] : []), ...($name === 'v1.store.checkout.store' ? ['IdempotencyKey'] : [])],
             default => ['AcceptLanguage'],
         };
 

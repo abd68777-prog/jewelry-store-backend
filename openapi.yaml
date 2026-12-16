@@ -38,6 +38,9 @@ info:
     | 400 | `invalid_signature` |
     | 401 | `unauthenticated`, `session_expired` |
     | 403 | `forbidden`, `account_disabled` |
+    | 400 order | `idempotency_key_required` |
+    | 403 order | `email_not_verified` |
+    | 409 order | `cart_changed` (adds `notices`), `total_changed` (adds `total`) |
     | 404 | `not_found`, `product_unavailable_in_market` (adds `markets`) |
     | 409 orders | `invalid_transition` (adds `status` and `allowed`) |
     | 405, 429, 500 | `method_not_allowed`, `too_many_requests`, `server_error`, other: `http_error` |
@@ -3762,6 +3765,75 @@ paths:
         - {  }
         -
           clerk: []
+  /v1/store/checkout:
+    post:
+      operationId: v1.store.checkout.store
+      summary: 'Place the order'
+      tags:
+        - 'Store: Checkout'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlaceOrderRequest'
+      responses:
+        '200':
+          description: 'The order was already placed with this key'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '201':
+          description: 'Order placed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderResponse'
+        '401':
+          $ref: '#/components/responses/AuthenticationException'
+        '403':
+          description: 'The email is not verified (`email_not_verified`)'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          $ref: '#/components/responses/ModelNotFoundException'
+        '409':
+          description: 'The cart, stock or total changed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '422':
+          $ref: '#/components/responses/ValidationException'
+        default:
+          $ref: '#/components/responses/Error'
+      description: |-
+        Send `address_id` or a new `address`, the accepted terms, and `expected_total`: the total of the last quote.
+        Repeating the request with the same `Idempotency-Key` returns the same order (200), never a second one.
+
+        - GCC: the pieces are held for 30 minutes (`expires_at`) and the cart stays until the payment succeeds.
+          A new order cancels the customer's previous unpaid one.
+        - Syria: the cart is emptied, and the receipt must be uploaded before `expires_at`.
+
+        On 409 `cart_changed`, `total_changed` or `insufficient_stock`: reload the cart, ask for a new quote and let
+        the customer confirm again.
+      security:
+        -
+          clerk: []
+      parameters:
+        -
+          $ref: '#/components/parameters/AcceptLanguage'
+        -
+          $ref: '#/components/parameters/Market'
+        -
+          $ref: '#/components/parameters/Region'
+        -
+          $ref: '#/components/parameters/CartToken'
+        -
+          $ref: '#/components/parameters/IdempotencyKey'
   /v1/store/checkout/quote:
     post:
       operationId: v1.store.checkout.quote
@@ -4765,6 +4837,14 @@ components:
       description: 'Guest cart token'
       schema:
         type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 'A new UUID per order; send the same one when retrying'
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9_-]{8,64}$'
     SvixId:
       name: svix-id
       in: header
@@ -5965,11 +6045,304 @@ components:
         - color_hex
         - sort_order
         - is_active
+    OrderOption:
+      anyOf:
+        -
+          type: object
+          required:
+            - code
+            - name_ar
+            - name_en
+          properties:
+            code:
+              type: string
+            name_ar:
+              type: string
+            name_en:
+              type: string
+        -
+          type: 'null'
+    OrderResource:
+      type: object
+      description: 'Amounts are integers in the minor unit of `currency`'
+      required:
+        - number
+        - market
+        - status
+        - payment_status
+        - payment_method
+        - currency
+        - summary
+        - coupon_code
+        - items
+        - address
+        - expires_at
+        - created_at
+      properties:
+        number:
+          type: string
+          example: GCC-10234
+        market:
+          $ref: '#/components/schemas/MarketCode'
+        status:
+          type: string
+          enum:
+            - pending_payment
+            - pending_receipt_review
+            - confirmed
+            - processing
+            - shipped
+            - delivered
+            - rejected
+            - cancelled
+            - returned
+        payment_status:
+          type: string
+          enum:
+            - unpaid
+            - paid
+            - failed
+            - refunded
+            - partially_refunded
+        payment_method:
+          $ref: '#/components/schemas/PaymentMethod'
+        currency:
+          type: object
+          required:
+            - code
+            - decimals
+          properties:
+            code:
+              type: string
+            decimals:
+              type: integer
+        summary:
+          type: object
+          required:
+            - subtotal
+            - discount
+            - shipping
+            - total
+          properties:
+            subtotal:
+              type: integer
+            discount:
+              type: integer
+            shipping:
+              type: integer
+            total:
+              type: integer
+        coupon_code:
+          type:
+            - string
+            - 'null'
+        items:
+          type: array
+          items:
+            type: object
+            required:
+              - sku
+              - name_ar
+              - name_en
+              - metal
+              - size
+              - image
+              - quantity
+              - price_type
+              - unit_price
+              - line_total
+            properties:
+              sku:
+                type: string
+              name_ar:
+                type: string
+              name_en:
+                type: string
+              metal:
+                $ref: '#/components/schemas/OrderOption'
+              size:
+                $ref: '#/components/schemas/OrderOption'
+              image:
+                anyOf:
+                  -
+                    $ref: '#/components/schemas/ImageUrls'
+                  -
+                    type: 'null'
+              quantity:
+                type: integer
+              price_type:
+                type: string
+                enum:
+                  - retail
+                  - wholesale
+              unit_price:
+                type: integer
+              line_total:
+                type: integer
+        address:
+          type: object
+          required:
+            - region
+            - recipient_name
+            - phone
+            - city
+            - area
+            - street
+            - building
+            - address_details
+            - notes
+          properties:
+            region:
+              type: object
+              required:
+                - code
+                - name_ar
+                - name_en
+              properties:
+                code:
+                  type: string
+                name_ar:
+                  type: string
+                name_en:
+                  type: string
+            recipient_name:
+              type: string
+            phone:
+              type: string
+            city:
+              type: string
+            area:
+              type: string
+            street:
+              type:
+                - string
+                - 'null'
+            building:
+              type:
+                - string
+                - 'null'
+            address_details:
+              type:
+                - string
+                - 'null'
+            notes:
+              type:
+                - string
+                - 'null'
+        expires_at:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: 'Payment or receipt deadline'
+        created_at:
+          type: string
+          format: date-time
+    OrderResponse:
+      type: object
+      required:
+        - data
+      properties:
+        data:
+          $ref: '#/components/schemas/OrderResource'
+    OrderStatus:
+      type: string
+      description: |
+        Order lifecycle of SRS §6.1. Payment state is tracked separately in PaymentStatus.
+      enum:
+        - pending_payment
+        - pending_receipt_review
+        - confirmed
+        - processing
+        - shipped
+        - delivered
+        - rejected
+        - cancelled
+        - returned
     PaymentMethod:
       type: string
       enum:
         - stripe
         - sham_cash
+    PaymentStatus:
+      type: string
+      description: |
+        Payment state of an order, independent of OrderStatus (SRS §6.1).
+      enum:
+        - unpaid
+        - paid
+        - failed
+        - refunded
+        - partially_refunded
+    PlaceOrderRequest:
+      type: object
+      description: 'Exactly one of `address_id` and `address`'
+      required:
+        - accept_terms
+        - expected_total
+      properties:
+        address_id:
+          type: integer
+          description: 'A saved address'
+        address:
+          type: object
+          required:
+            - region
+            - recipient_name
+            - phone
+            - city
+            - area
+          properties:
+            region:
+              type: string
+              description: 'Country or governorate code'
+              example: AE
+            recipient_name:
+              type: string
+              maxLength: 120
+            phone:
+              type: string
+              maxLength: 25
+              example: '+971501234567'
+            city:
+              type: string
+              maxLength: 100
+            area:
+              type: string
+              maxLength: 100
+            street:
+              type:
+                - string
+                - 'null'
+              maxLength: 200
+              description: 'Required in the GCC'
+            building:
+              type:
+                - string
+                - 'null'
+              maxLength: 100
+            address_details:
+              type:
+                - string
+                - 'null'
+              maxLength: 500
+              description: 'Required in Syria'
+            notes:
+              type:
+                - string
+                - 'null'
+              maxLength: 500
+        save_address:
+          type: boolean
+          default: false
+          description: 'Keep the new address in the address book'
+        accept_terms:
+          type: boolean
+          const: true
+        expected_total:
+          type: integer
+          minimum: 0
+          description: '`summary.total` of the last quote'
     ProductCardResource:
       type: object
       required:

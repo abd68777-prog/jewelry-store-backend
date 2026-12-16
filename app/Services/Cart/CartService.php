@@ -2,11 +2,15 @@
 
 namespace App\Services\Cart;
 
+use App\Enums\OrderStatus;
+use App\Enums\PaymentMethod;
 use App\Enums\ProductStatus;
+use App\Enums\StockState;
 use App\Exceptions\ApiException;
 use App\Models\Cart;
 use App\Models\CartItem;
 use App\Models\Market;
+use App\Models\OrderItem;
 use App\Models\ProductVariant;
 use App\Models\StockLevel;
 use App\Models\User;
@@ -98,7 +102,7 @@ class CartService
         $variant = $this->purchasableVariant($variantId, $cart->market);
         $item = $cart->items()->firstOrNew(['product_variant_id' => $variant->id], ['quantity' => 0]);
 
-        $this->assertQuantity($variant, $cart->market, $item->quantity + $quantity, $item->quantity);
+        $this->assertQuantity($variant, $cart, $item->quantity + $quantity, $item->quantity);
         $item->quantity += $quantity;
         $item->save();
         $cart->touch();
@@ -109,7 +113,7 @@ class CartService
     public function update(Cart $cart, CartItem $item, int $quantity): CartItem
     {
         $variant = $this->purchasableVariant($item->product_variant_id, $cart->market);
-        $this->assertQuantity($variant, $cart->market, $quantity, 0);
+        $this->assertQuantity($variant, $cart, $quantity, 0);
 
         $item->update(['quantity' => $quantity]);
         $cart->touch();
@@ -162,10 +166,11 @@ class CartService
             ->whereIn('product_variant_id', $cart->items->pluck('product_variant_id'))
             ->get()
             ->mapWithKeys(fn (StockLevel $level) => [$level->product_variant_id => $level->available()]);
+        $held = $this->heldByCustomer($cart);
 
         foreach ($cart->items as $item) {
             $variant = $item->variant;
-            $stock = (int) ($available[$variant->id] ?? 0);
+            $stock = (int) ($available[$variant->id] ?? 0) + ($held[$variant->id] ?? 0);
 
             if (! $this->isPurchasable($variant, $market) || $stock === 0) {
                 $item->delete();
@@ -232,9 +237,35 @@ class CartService
             && $product->markets->contains('id', $market->id);
     }
 
-    private function assertQuantity(ProductVariant $variant, Market $market, int $quantity, int $alreadyInCart): void
+    /**
+     * Pieces held by the customer's own unpaid Stripe order. They count as available to that customer, because
+     * the cart stays during payment and a new order replaces the unpaid one.
+     *
+     * @return array<int, int>
+     */
+    private function heldByCustomer(Cart $cart): array
     {
-        $available = StockLevel::query()->where('product_variant_id', $variant->id)->where('market_id', $market->id)->first()?->available() ?? 0;
+        if ($cart->user_id === null) {
+            return [];
+        }
+
+        return OrderItem::query()
+            ->whereHas('order', fn ($query) => $query
+                ->where('user_id', $cart->user_id)
+                ->where('market_id', $cart->market_id)
+                ->where('payment_method', PaymentMethod::Stripe)
+                ->where('status', OrderStatus::PendingPayment)
+                ->where('stock_state', StockState::Reserved))
+            ->get()
+            ->groupBy('product_variant_id')
+            ->map(fn ($items): int => (int) $items->sum('quantity'))
+            ->all();
+    }
+
+    private function assertQuantity(ProductVariant $variant, Cart $cart, int $quantity, int $alreadyInCart): void
+    {
+        $level = StockLevel::query()->where('product_variant_id', $variant->id)->where('market_id', $cart->market_id)->first();
+        $available = ($level?->available() ?? 0) + ($this->heldByCustomer($cart)[$variant->id] ?? 0);
 
         if ($available === 0) {
             throw new ApiException('out_of_stock', __('This item is out of stock.'), 422, ['available' => 0]);

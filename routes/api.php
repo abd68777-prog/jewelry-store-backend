@@ -49,6 +49,8 @@ Route::prefix('v1')->name('v1.')->group(function () {
             Route::get('/me', [ProfileController::class, 'show'])->name('me.show');
             Route::patch('/me', [ProfileController::class, 'update'])->name('me.update');
 
+            Route::post('/checkout', [CheckoutController::class, 'store'])->name('checkout.store');
+
             Route::get('/addresses', [AddressController::class, 'index'])->name('addresses.index');
             Route::post('/addresses', [AddressController::class, 'store'])->name('addresses.store');
             Route::patch('/addresses/{address}', [AddressController::class, 'update'])->name('addresses.update');

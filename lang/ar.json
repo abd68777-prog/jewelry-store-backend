@@ -82,5 +82,9 @@
     "Database migrations have not been run.": "توجد تحديثات لقاعدة البيانات لم تُنفّذ.",
     "The sign-in service (Clerk) cannot be reached.": "تعذّر الوصول إلى خدمة تسجيل الدخول (Clerk).",
     "The server is low on memory.": "ذاكرة الخادم منخفضة.",
-    "The order cannot move to this status. Refresh the page to see its current status.": "لا يمكن نقل الطلب إلى هذه الحالة. حدّث الصفحة لرؤية حالته الحالية."
+    "The order cannot move to this status. Refresh the page to see its current status.": "لا يمكن نقل الطلب إلى هذه الحالة. حدّث الصفحة لرؤية حالته الحالية.",
+    "Send a unique Idempotency-Key header with the order.": "أرسل ترويسة Idempotency-Key فريدة مع الطلب.",
+    "Your cart has changed. Review it before ordering.": "تغيّرت سلتك. راجعها قبل إتمام الطلب.",
+    "Verify your email before placing an order.": "وثّق بريدك الإلكتروني قبل إتمام الطلب.",
+    "The total has changed. Review the new amount before ordering.": "تغيّر الإجمالي. راجع المبلغ الجديد قبل إتمام الطلب."
 }
