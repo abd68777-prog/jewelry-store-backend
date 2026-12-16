@@ -1,0 +1,53 @@
+<?php
+
+return [
+
+    /*
+    |--------------------------------------------------------------------------
+    | Third Party Services
+    |--------------------------------------------------------------------------
+    |
+    | This file is for storing the credentials for third party services such
+    | as Resend, Postmark, AWS, and more. This file provides the de facto
+    | location for this type of information, allowing packages to have
+    | a conventional file to locate the various service credentials.
+    |
+    */
+
+    'postmark' => [
+        'key' => env('POSTMARK_API_KEY'),
+    ],
+
+    'resend' => [
+        'key' => env('RESEND_API_KEY'),
+    ],
+
+    'ses' => [
+        'key' => env('AWS_ACCESS_KEY_ID'),
+        'secret' => env('AWS_SECRET_ACCESS_KEY'),
+        'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
+    ],
+
+    'slack' => [
+        'notifications' => [
+            'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
+            'channel' => env('SLACK_BOT_USER_DEFAULT_CHANNEL'),
+        ],
+    ],
+
+    'clerk' => [
+        'secret_key' => env('CLERK_SECRET_KEY'),
+        'frontend_api_url' => env('CLERK_FRONTEND_API_URL'),
+        'api_url' => env('CLERK_API_URL', 'https://api.clerk.com/v1'),
+        'authorized_parties' => array_values(array_filter(explode(',', (string) env('CLERK_AUTHORIZED_PARTIES', '')))),
+        'webhook_secret' => env('CLERK_WEBHOOK_SECRET'),
+        'jwks_cache_seconds' => (int) env('CLERK_JWKS_CACHE_SECONDS', 3600),
+        'staff_invitation_redirect_url' => env('CLERK_STAFF_INVITATION_REDIRECT_URL'),
+    ],
+
+    'geoip' => [
+        // Header carrying the visitor's ISO country code, set by the CDN/proxy (Cloudflare: CF-IPCountry).
+        'country_header' => env('GEOIP_COUNTRY_HEADER', 'CF-IPCountry'),
+    ],
+
+];
