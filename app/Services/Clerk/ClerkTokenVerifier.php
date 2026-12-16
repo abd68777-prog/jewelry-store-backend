@@ -85,7 +85,7 @@ class ClerkTokenVerifier
             self::JWKS_CACHE_KEY,
             config('services.clerk.jwks_cache_seconds'),
             fn (): array => Http::acceptJson()
-                ->timeout(5)
+                ->timeout(config('services.clerk.timeout_seconds'))
                 ->retry(2, 200)
                 ->get($this->issuer().'/.well-known/jwks.json')
                 ->throw()

@@ -5,6 +5,9 @@ namespace App\Services\Clerk;
 use App\Exceptions\ApiException;
 use App\Exceptions\InvalidClerkTokenException;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 
 /**
@@ -13,6 +16,11 @@ use Illuminate\Http\Request;
  */
 class ClerkAuthenticator
 {
+    /**
+     * Request attribute holding the verified session token claims.
+     */
+    public const CLAIMS_ATTRIBUTE = 'clerk.claims';
+
     public function __construct(
         private readonly ClerkTokenVerifier $verifier,
         private readonly ClerkClient $client,
@@ -20,7 +28,7 @@ class ClerkAuthenticator
     ) {}
 
     /**
-     * @throws ApiException when the account has been disabled by an admin
+     * @throws ApiException when the account is disabled, its email belongs to another account, or Clerk is down
      */
     public function authenticate(Request $request): ?User
     {
@@ -31,13 +39,25 @@ class ClerkAuthenticator
         }
 
         try {
-            $clerkUserId = $this->verifier->verify($token)['sub'];
+            $claims = $this->verifier->verify($token);
+            $user = User::withTrashed()->where('clerk_id', $claims['sub'])->first()
+                ?? $this->userSync->sync($this->client->user($claims['sub']));
         } catch (InvalidClerkTokenException) {
             return null;
+        } catch (UniqueConstraintViolationException) {
+            throw new ApiException('email_in_use', __('This email belongs to another account. Verify your email, then sign in again.'), 409);
+        } catch (ConnectionException|RequestException $exception) {
+            // The Clerk account was deleted while its last token was still valid.
+            if ($exception instanceof RequestException && $exception->response->notFound()) {
+                return null;
+            }
+
+            report($exception);
+
+            throw new ApiException('auth_unavailable', __('Sign-in is temporarily unavailable. Please try again shortly.'), 503);
         }
 
-        $user = User::withTrashed()->where('clerk_id', $clerkUserId)->first()
-            ?? $this->userSync->sync($this->client->user($clerkUserId));
+        $request->attributes->set(self::CLAIMS_ATTRIBUTE, $claims);
 
         if ($user->trashed()) {
             return null;

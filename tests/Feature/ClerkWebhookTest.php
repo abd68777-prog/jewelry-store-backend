@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -17,11 +18,17 @@ class ClerkWebhookTest extends TestCase
     {
         parent::setUp();
 
-        config(['services.clerk.webhook_secret' => self::SIGNING_SECRET]);
+        config([
+            'services.clerk.webhook_secret' => self::SIGNING_SECRET,
+            'services.clerk.api_url' => 'https://api.clerk.test/v1',
+        ]);
+        Http::preventStrayRequests();
     }
 
     public function test_user_created_creates_the_local_user(): void
     {
+        $this->fakeCurrentUser();
+
         $this->sendWebhook($this->userEvent('user.created'))->assertNoContent();
 
         $this->assertDatabaseHas('users', [
@@ -35,6 +42,7 @@ class ClerkWebhookTest extends TestCase
 
     public function test_user_updated_syncs_identity_but_keeps_store_owned_fields(): void
     {
+        $this->fakeCurrentUser();
         $user = User::factory()->admin()->create(['clerk_id' => 'user_abc', 'phone' => '+963944000000', 'locale' => 'en']);
 
         $this->sendWebhook($this->userEvent('user.updated'))->assertNoContent();
@@ -60,16 +68,45 @@ class ClerkWebhookTest extends TestCase
         $this->assertNull($user->phone);
     }
 
-    public function test_repeated_deliveries_are_harmless(): void
+    public function test_repeated_deletions_are_harmless(): void
     {
         User::factory()->create(['clerk_id' => 'user_abc']);
         $deletion = ['type' => 'user.deleted', 'data' => ['id' => 'user_abc', 'deleted' => true]];
 
         $this->sendWebhook($deletion)->assertNoContent();
         $this->sendWebhook($deletion)->assertNoContent();
-        $this->sendWebhook($this->userEvent('user.updated'))->assertNoContent();
 
         $this->assertSoftDeleted('users', ['clerk_id' => 'user_abc']);
+    }
+
+    public function test_late_events_do_not_restore_a_deleted_account(): void
+    {
+        Http::fake(['https://api.clerk.test/v1/users/*' => Http::response(['errors' => []], 404)]);
+
+        $this->sendWebhook($this->userEvent('user.created'))->assertNoContent();
+        $this->assertDatabaseCount('users', 0);
+
+        $user = User::factory()->create(['clerk_id' => 'user_abc']);
+        $this->sendWebhook(['type' => 'user.deleted', 'data' => ['id' => 'user_abc', 'deleted' => true]])->assertNoContent();
+        $this->sendWebhook($this->userEvent('user.updated'))->assertNoContent();
+
+        $this->assertSame("deleted-{$user->id}@deleted.invalid", User::withTrashed()->sole()->email);
+    }
+
+    public function test_an_older_event_does_not_overwrite_newer_details(): void
+    {
+        $this->fakeCurrentUser(['first_name' => 'Newer']);
+
+        $this->sendWebhook($this->userEvent('user.updated'))->assertNoContent();
+
+        $this->assertSame('Newer Saleh', User::sole()->name);
+    }
+
+    public function test_clerk_retries_when_the_current_user_cannot_be_read(): void
+    {
+        Http::fake(['https://api.clerk.test/v1/users/*' => Http::response(status: 500)]);
+
+        $this->sendWebhook($this->userEvent('user.created'))->assertServerError();
     }
 
     public function test_unrelated_events_are_acknowledged_and_ignored(): void
@@ -99,6 +136,14 @@ class ClerkWebhookTest extends TestCase
     {
         $this->postJson(route('v1.webhooks.clerk'), $this->userEvent('user.created'))
             ->assertBadRequest();
+    }
+
+    /**
+     * @param  array<string, mixed>  $overrides
+     */
+    private function fakeCurrentUser(array $overrides = []): void
+    {
+        Http::fake(['https://api.clerk.test/v1/users/user_abc' => Http::response([...$this->userEvent('user.updated')['data'], ...$overrides])]);
     }
 
     /**

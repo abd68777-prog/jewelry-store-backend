@@ -41,7 +41,10 @@ return [
         'api_url' => env('CLERK_API_URL', 'https://api.clerk.com/v1'),
         'authorized_parties' => array_values(array_filter(explode(',', (string) env('CLERK_AUTHORIZED_PARTIES', '')))),
         'webhook_secret' => env('CLERK_WEBHOOK_SECRET'),
+        'timeout_seconds' => (int) env('CLERK_TIMEOUT_SECONDS', 10),
         'jwks_cache_seconds' => (int) env('CLERK_JWKS_CACHE_SECONDS', 3600),
+        // The dashboard's inactivity limit (SRS 5.1).
+        'dashboard_idle_minutes' => (int) env('CLERK_DASHBOARD_IDLE_MINUTES', 120),
         'staff_invitation_redirect_url' => env('CLERK_STAFF_INVITATION_REDIRECT_URL'),
     ],
 

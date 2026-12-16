@@ -4,38 +4,16 @@ namespace Tests\Feature;
 
 use App\Enums\UserRole;
 use App\Models\User;
-use Firebase\JWT\JWT;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\FakesClerk;
 use Tests\TestCase;
 
 class ClerkAuthenticationTest extends TestCase
 {
-    use RefreshDatabase;
-
-    private const ISSUER = 'https://clerk.jewelry.test';
-
-    private const STORE_ORIGIN = 'https://store.jewelry.test';
-
-    private const JWKS_URL = self::ISSUER.'/.well-known/jwks.json';
-
-    private const CLERK_USER_ID = 'user_2abcDEFghiJKLmnoPQRstuVWxyz';
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        config([
-            'services.clerk.frontend_api_url' => self::ISSUER,
-            'services.clerk.api_url' => 'https://api.clerk.test/v1',
-            'services.clerk.secret_key' => 'sk_test_secret',
-            'services.clerk.authorized_parties' => [self::STORE_ORIGIN],
-        ]);
-
-        Http::preventStrayRequests();
-    }
+    use FakesClerk, RefreshDatabase;
 
     public function test_the_first_request_creates_the_local_user_from_clerk(): void
     {
@@ -54,6 +32,15 @@ class ClerkAuthenticationTest extends TestCase
         $this->assertDatabaseHas('users', ['clerk_id' => self::CLERK_USER_ID, 'email' => 'lina@example.com']);
         Http::assertSent(fn (HttpRequest $request): bool => $request->url() === 'https://api.clerk.test/v1/users/'.self::CLERK_USER_ID
             && $request->hasHeader('Authorization', 'Bearer sk_test_secret'));
+    }
+
+    public function test_updating_the_profile_as_the_first_request_returns_ok(): void
+    {
+        $this->fakeClerk();
+
+        $this->withToken($this->token())->patchJson(route('v1.store.me.update'), ['locale' => 'en'])
+            ->assertOk()
+            ->assertJsonPath('data.locale', 'en');
     }
 
     public function test_a_known_user_is_resolved_without_calling_the_clerk_api(): void
@@ -89,7 +76,8 @@ class ClerkAuthenticationTest extends TestCase
         User::factory()->admin()->withoutClerkAccount()->create(['email' => 'lina@example.com']);
 
         $this->withToken($this->token())->getJson(route('v1.store.me.show'))
-            ->assertServerError();
+            ->assertConflict()
+            ->assertJsonPath('code', 'email_in_use');
 
         $this->assertDatabaseMissing('users', ['clerk_id' => self::CLERK_USER_ID]);
     }
@@ -148,6 +136,27 @@ class ClerkAuthenticationTest extends TestCase
         Http::assertSentCount(2);
     }
 
+    public function test_a_clerk_outage_is_reported_as_unavailable(): void
+    {
+        Http::fake([self::JWKS_URL => Http::response(status: 500)]);
+
+        $this->withToken($this->token())->getJson(route('v1.store.me.show'))
+            ->assertServiceUnavailable()
+            ->assertJsonPath('code', 'auth_unavailable');
+    }
+
+    public function test_a_user_already_deleted_in_clerk_is_not_created(): void
+    {
+        Http::fake([
+            self::JWKS_URL => Http::response(['keys' => [$this->jwk('clerk-signing-key.pem', 'test-key')]]),
+            'https://api.clerk.test/v1/users/*' => Http::response(['errors' => []], 404),
+        ]);
+
+        $this->withToken($this->token())->getJson(route('v1.store.me.show'))->assertUnauthorized();
+
+        $this->assertDatabaseCount('users', 0);
+    }
+
     public function test_a_disabled_account_is_forbidden(): void
     {
         $this->fakeClerk();
@@ -203,65 +212,5 @@ class ClerkAuthenticationTest extends TestCase
             ->assertUnprocessable()
             ->assertJsonPath('code', 'validation_failed')
             ->assertJsonValidationErrors(['phone', 'locale']);
-    }
-
-    private function fakeClerk(string $emailVerification = 'verified'): void
-    {
-        Http::fake([
-            self::JWKS_URL => Http::response(['keys' => [$this->jwk('clerk-signing-key.pem', 'test-key')]]),
-            'https://api.clerk.test/v1/users/*' => Http::response([
-                'id' => self::CLERK_USER_ID,
-                'first_name' => 'Lina',
-                'last_name' => 'Haddad',
-                'username' => null,
-                'primary_email_address_id' => 'idn_primary',
-                'email_addresses' => [
-                    ['id' => 'idn_old', 'email_address' => 'old@example.com', 'verification' => ['status' => 'verified']],
-                    ['id' => 'idn_primary', 'email_address' => 'Lina@Example.com', 'verification' => ['status' => $emailVerification]],
-                ],
-                'primary_phone_number_id' => null,
-                'phone_numbers' => [],
-            ]),
-        ]);
-    }
-
-    /**
-     * @param  array<string, mixed>  $claims
-     */
-    private function token(array $claims = [], string $keyFile = 'clerk-signing-key.pem', string $keyId = 'test-key'): string
-    {
-        $now = time();
-
-        return JWT::encode($claims + [
-            'iss' => self::ISSUER,
-            'sub' => self::CLERK_USER_ID,
-            'azp' => self::STORE_ORIGIN,
-            'sid' => 'sess_123',
-            'iat' => $now,
-            'nbf' => $now - 10,
-            'exp' => $now + 60,
-        ], $this->privateKey($keyFile), 'RS256', $keyId);
-    }
-
-    /**
-     * @return array<string, string>
-     */
-    private function jwk(string $keyFile, string $keyId): array
-    {
-        $details = openssl_pkey_get_details(openssl_pkey_get_private($this->privateKey($keyFile)));
-
-        return [
-            'kty' => 'RSA',
-            'alg' => 'RS256',
-            'use' => 'sig',
-            'kid' => $keyId,
-            'n' => JWT::urlsafeB64Encode($details['rsa']['n']),
-            'e' => JWT::urlsafeB64Encode($details['rsa']['e']),
-        ];
-    }
-
-    private function privateKey(string $keyFile): string
-    {
-        return file_get_contents(base_path('tests/Fixtures/'.$keyFile));
     }
 }

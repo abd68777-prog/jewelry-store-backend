@@ -24,6 +24,16 @@ class ClerkClient
     }
 
     /**
+     * The instance's signing keys as seen with the secret key.
+     *
+     * @return array{keys: list<array<string, string>>}
+     */
+    public function jwks(): array
+    {
+        return $this->request()->get($this->url('/jwks'))->throw()->json();
+    }
+
+    /**
      * Email a sign-up invitation (used for staff, FR-USR-01). Clerk's sign-up page lets the invitee set
      * their password; on first sign-in the local staff user is linked by the verified email.
      *
@@ -46,7 +56,7 @@ class ClerkClient
     {
         return Http::withToken((string) config('services.clerk.secret_key'))
             ->acceptJson()
-            ->timeout(5)
+            ->timeout(config('services.clerk.timeout_seconds'))
             ->retry(2, 200, throw: false);
     }
 

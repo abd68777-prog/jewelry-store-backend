@@ -64,5 +64,8 @@
     "Choose the metal and size first.": "اختر المعدن والمقاس أولًا.",
     "A percentage must be between 1 and 100.": "يجب أن تكون النسبة بين 1 و100.",
     "This discount code was used by orders. Deactivate it instead.": "كود الخصم مستخدم في طلبات، عطّله بدل حذفه.",
-    "The end date must be after the start date.": "يجب أن يكون تاريخ النهاية بعد تاريخ البداية."
+    "The end date must be after the start date.": "يجب أن يكون تاريخ النهاية بعد تاريخ البداية.",
+    "This email belongs to another account. Verify your email, then sign in again.": "هذا البريد مرتبط بحساب آخر. أكّد بريدك ثم سجّل الدخول من جديد.",
+    "Sign-in is temporarily unavailable. Please try again shortly.": "تسجيل الدخول غير متاح مؤقتاً. حاول بعد قليل.",
+    "Your session ended after a period of inactivity. Please sign in again.": "انتهت جلستك بسبب عدم النشاط. سجّل الدخول من جديد."
 }
